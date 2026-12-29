@@ -105,3 +105,61 @@ test('CLI follows shared symlinked groups and locale directories but rejects cyc
     assert.equal(read('en.json'), english);
     assert.equal(read('da.json'), danish);
 });
+
+const unsupportedPhp = [
+    ['function call', "return ['value' => getenv('SECRET')];"],
+    ['variable', "return ['value' => $value];"],
+    ['interpolation', 'return ["value" => "Hello $name"];'],
+    ['array reference', "return ['value' => &$value];"],
+    ['array unpacking', "return [...['one', 'two']];"],
+    ['floating point key', "return [1.5 => 'value'];"],
+    ['boolean key', "return [true => 'value'];"],
+    ['null key', "return [null => 'value'];"],
+    ['unsafe integer', "return ['value' => 9007199254740993];"],
+    ['unsafe integer key', "return [9007199254740993 => 'value'];"],
+    ['arithmetic', "return ['value' => 1 + 2];"],
+    ['non-array return', "return 'value';"],
+    ['additional statement', "echo 'side effect'; return ['value' => 'text'];"],
+    ['multiple returns', "return ['value' => 'first']; return ['value' => 'second'];"],
+    ['unsupported declaration', "declare(ticks=1); return ['value' => 'text'];"],
+    ['malformed syntax', "return ['value' => ;"],
+];
+
+test('unsupported PHP shapes fail before changing any locale output', async t => {
+    for (const [description, php] of unsupportedPhp) {
+        await t.test(description, t => {
+            const { write, run, read } = fixture(t);
+            const english = '{"keep":"English original"}';
+            const french = '{"keep":"French original"}';
+            write('en.json', english);
+            write('fr.json', french);
+            write('en/messages.php', "<?php return ['valid' => 'Updated'];");
+            write('fr/messages.php', '<?php ' + php);
+
+            const result = run();
+            assert.notEqual(result.status, 0, 'unsupported PHP must fail');
+            assert.match(result.stderr, /fr[/\\]messages\.php/);
+            assert.equal(read('en.json'), english);
+            assert.equal(read('fr.json'), french);
+        });
+    }
+});
+
+test('non-object existing JSON fails before changing any locale output', async t => {
+    for (const value of ['null', '[]', '"text"', '42', 'true']) {
+        await t.test(value, t => {
+            const { write, run, read } = fixture(t);
+            const original = '{"keep":"original"}';
+            write('en.json', original);
+            write('en/messages.php', "<?php return ['value' => 'Updated'];");
+            write('fr.json', value);
+            write('fr/messages.php', "<?php return ['value' => 'Salut'];");
+
+            const result = run();
+            assert.notEqual(result.status, 0);
+            assert.match(result.stderr, /fr\.json/);
+            assert.equal(read('en.json'), original);
+            assert.equal(read('fr.json'), value);
+        });
+    }
+});

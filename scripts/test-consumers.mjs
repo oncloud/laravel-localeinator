@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { MessageChannel } from 'node:worker_threads';
+import { JSDOM } from 'jsdom';
+
+const repository = fileURLToPath(new URL('../', import.meta.url));
+const packageJson = JSON.parse(await fs.readFile(path.join(repository, 'package.json'), 'utf8'));
+const reactVersion = process.env.CONSUMER_REACT_VERSION || '19.3.1';
+const compilers = (process.env.CONSUMER_TYPESCRIPT_VERSIONS || '5.9.3,7.1.2').split(',');
+
+// Invoke npm through Node so paths containing spaces also work on Windows.
+function npmEntrypoint() {
+    if (process.env.npm_execpath && /npm(?:-cli)?\.[cm]?js$/.test(process.env.npm_execpath)) {
+        return process.env.npm_execpath;
+    }
+    for (const directory of (process.env.PATH || '').split(path.delimiter)) {
+        const cli = path.join(directory, 'node_modules/npm/bin/npm-cli.js');
+        if (existsSync(cli)) return cli;
+        const executable = path.join(directory, 'npm');
+        if (process.platform !== 'win32' && existsSync(executable)) return realpathSync(executable);
+    }
+    throw new Error('Cannot locate npm. Run this check with npm run test:consumers.');
+}
+const npmCli = npmEntrypoint();
+const consumer = await fs.mkdtemp(path.join(os.tmpdir(), 'localeinator-consumer-'));
+
+function run(command, args, cwd = consumer) {
+    const result = spawnSync(command, args, {
+        cwd, encoding: 'utf8', env: { ...process.env, NODE_PATH: '' },
+        maxBuffer: 8 * 1024 * 1024,
+    });
+    assert.equal(result.error, undefined, result.error?.message);
+    assert.equal(result.status, 0, [command + ' ' + args.join(' '), result.stdout, result.stderr].join('\n'));
+    return result.stdout;
+}
+const npm = (args, cwd) => run(process.execPath, [npmCli, ...args], cwd);
+const install = packages => npm(['install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', ...packages]);
+
+try {
+    const packed = JSON.parse(npm(['pack', '--json', '--ignore-scripts', '--pack-destination', consumer], repository))[0];
+    assert.ok(packed.files.some(file => file.path.endsWith('.d.ts')), 'tarball must include declarations');
+    assert.ok(packed.files.some(file => file.path === packageJson.bin['laravel-localeinator']), 'tarball must include CLI');
+    await fs.writeFile(path.join(consumer, 'package.json'), JSON.stringify({
+        private: true, type: 'module', name: 'localeinator-isolated-consumer', version: '1.0.0',
+    }));
+    install([
+        path.join(consumer, packed.filename),
+        'react@' + reactVersion, 'react-dom@' + reactVersion,
+        'esbuild@' + (process.env.CONSUMER_ESBUILD_VERSION || '0.27.4'),
+    ]);
+    const installed = path.join(consumer, 'node_modules', ...packageJson.name.split('/'));
+    assert.ok(!realpathSync(installed).startsWith(repository), 'test must use the installed tarball');
+    npm(['ls', 'react', 'react-dom']);
+
+    await fs.writeFile(path.join(consumer, 'ssr.mjs'), `
+import assert from 'node:assert/strict';
+import { realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import React from 'react';
+import { renderToString } from 'react-dom/server';
+import { LocalizationProvider, useLocalization } from ${JSON.stringify(packageJson.name)};
+import { LocalizationProvider as Legacy } from ${JSON.stringify(packageJson.name + '/src/context/LocalizationContext.js')};
+assert.strictEqual(LocalizationProvider, Legacy);
+const fromConsumer = createRequire(import.meta.url);
+const fromPackage = createRequire(fromConsumer.resolve(${JSON.stringify(packageJson.name)}));
+for (const dependency of ['react', 'react-dom']) {
+    assert.equal(realpathSync(fromConsumer.resolve(dependency)), realpathSync(fromPackage.resolve(dependency)));
+}
+const reactTypes = fromPackage('@types/react/package.json');
+assert.match(reactTypes.version, /^19\\./);
+const Probe = () => {
+    const value = useLocalization();
+    return React.createElement('p', null, value ? value.locale + ':' + value.loading + ':' + value.t('hello') : 'outside');
+};
+assert.equal(renderToString(React.createElement(Probe)), '<p>outside</p>');
+assert.equal(renderToString(React.createElement(LocalizationProvider, null, React.createElement(Probe))), '<p>en:true:hello</p>');
+`);
+    run(process.execPath, ['ssr.mjs']);
+
+    await fs.mkdir(path.join(consumer, 'lang', 'en'), { recursive: true });
+    await fs.writeFile(path.join(consumer, 'lang', 'en.json'), '{"json.only":"Kept"}');
+    await fs.writeFile(path.join(consumer, 'lang', 'en', 'messages.php'), "<?php return ['hello' => 'Hello'];");
+    const bin = path.join(installed, packageJson.bin['laravel-localeinator']);
+    assert.match(await fs.readFile(bin, 'utf8'), /^#!\/usr\/bin\/env node/);
+    npm(['exec', '--offline', '--', 'laravel-localeinator']);
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(consumer, 'lang', 'en.json'), 'utf8')), {
+        'json.only': 'Kept', messages: { hello: 'Hello' },
+    });
+
+    const esbuild = await import(pathToFileURL(path.join(consumer, 'node_modules/esbuild/lib/main.js')).href);
+    const bundle = await esbuild.build({
+        absWorkingDir: consumer, bundle: true, platform: 'browser', format: 'iife',
+        globalName: 'LocaleinatorConsumer', write: false, metafile: true,
+        stdin: { resolveDir: consumer, sourcefile: 'browser-consumer.js', contents: `
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import axios from 'axios';
+import { LocalizationProvider, useLocalization } from ${JSON.stringify(packageJson.name)};
+import { LocalizationProvider as LegacyJS } from ${JSON.stringify(packageJson.name + '/src/context/LocalizationContext.js')};
+import { LocalizationProvider as LegacyJSX } from ${JSON.stringify(packageJson.name + '/src/context/LocalizationContext.jsx')};
+export async function smoke() {
+    if (LocalizationProvider !== LegacyJS || LocalizationProvider !== LegacyJSX) throw new Error('Duplicate provider context');
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    axios.get = async url => ({ data: url.endsWith('available-locales') ? ['en', 'da'] : { hello: url.endsWith('/da') ? 'Hej' : 'Hello' } });
+    let value;
+    const Probe = () => { value = useLocalization(); return React.createElement('p', null, value.t('hello')); };
+    const root = createRoot(document.getElementById('root'));
+    try {
+        await act(async () => root.render(React.createElement(LocalizationProvider, null, React.createElement(Probe))));
+        if (value.t('hello') !== 'Hello' || value.loading) throw new Error('Browser load failed');
+        await act(async () => { await value.switchLocale('da'); });
+        if (value.t('hello') !== 'Hej' || value.locale !== 'da') throw new Error('Browser switch failed');
+    } finally { await act(async () => root.unmount()); }
+}
+` },
+    });
+    assert.ok(!Object.keys(bundle.metafile.inputs).some(file => /php-parser|phpLangParser/.test(file)),
+        'browser entry must not import the PHP parser');
+    const dom = new JSDOM('<div id="root"></div>', { url: 'https://example.test', runScripts: 'outside-only' });
+    const channels = [];
+    dom.window.MessageChannel = class extends MessageChannel {
+        constructor() { super(); channels.push(this); }
+    };
+    try {
+        dom.window.eval(bundle.outputFiles[0].text);
+        await dom.window.LocaleinatorConsumer.smoke();
+    } finally {
+        for (const channel of channels) { channel.port1.close(); channel.port2.close(); }
+        dom.window.close();
+    }
+
+    await fs.copyFile(path.join(repository, 'tests/consumer-types.tsx'), path.join(consumer, 'consumer.tsx'));
+    await fs.copyFile(path.join(repository, 'tests/consumer-cli-types.ts'), path.join(consumer, 'cli.ts'));
+    for (const compiler of compilers) {
+        install(['typescript@' + compiler.trim()]);
+        const tsc = path.join(consumer, 'node_modules/typescript/bin/tsc');
+        assert.match(run(process.execPath, [tsc, '--version']), new RegExp(compiler.trim().replaceAll('.', '\\.')));
+        for (const module of ['NodeNext', 'ESNext']) {
+            await fs.writeFile(path.join(consumer, 'tsconfig.json'), JSON.stringify({
+                compilerOptions: {
+                    strict: true, noUncheckedIndexedAccess: true, exactOptionalPropertyTypes: true,
+                    noEmit: true, skipLibCheck: false, target: 'ES2020', lib: ['ES2020', 'DOM'],
+                    module, moduleResolution: module === 'NodeNext' ? 'NodeNext' : 'Bundler',
+                    jsx: 'react-jsx', types: ['react'], verbatimModuleSyntax: true,
+                },
+                files: ['consumer.tsx'],
+            }));
+            run(process.execPath, [tsc, '--project', 'tsconfig.json']);
+        }
+        await fs.writeFile(path.join(consumer, 'tsconfig.cli.json'), JSON.stringify({
+            compilerOptions: {
+                strict: true, noEmit: true, skipLibCheck: false, target: 'ES2020', lib: ['ES2020'],
+                module: 'NodeNext', moduleResolution: 'NodeNext', types: [],
+            },
+            files: ['cli.ts'],
+        }));
+        run(process.execPath, [tsc, '--project', 'tsconfig.cli.json']);
+        console.log('Isolated declarations passed with TypeScript ' + compiler.trim());
+    }
+    console.log('Packed Node, browser, CLI and TypeScript consumers passed with React ' + reactVersion);
+} finally {
+    await fs.rm(consumer, { recursive: true, force: true });
+}

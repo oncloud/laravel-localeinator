@@ -1,2 +1,7 @@
 /node_modules/
 .idea
+/dist/
+/index.d.ts
+/src/context/*.d.ts
+/src/helper/*.d.ts
+/*.tgz

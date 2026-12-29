@@ -1,1 +1,1 @@
-export { LocalizationProvider, useLocalization } from './src/context/LocalizationContext.js';
+export * from './dist/index.js';

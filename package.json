@@ -28,24 +28,38 @@
     "test": "tests"
   },
   "scripts": {
-    "test": "node --test"
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.runtime.json --noEmit && tsc -p tsconfig.cli.json --noEmit",
+    "prepare": "npm run build",
+    "test": "node --test tests/*.test.js",
+    "test:consumers": "node scripts/test-consumers.mjs"
   },
   "dependencies": {
     "axios": "^1.7.9",
-    "php-parser": "^3.2.1"
+    "php-parser": "^3.2.1",
+    "@types/react": "^19.0.0"
   },
   "devDependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "jsdom": "^31.3.0"
+    "jsdom": "^31.3.0",
+    "typescript": "7.1.2",
+    "@types/node": "^22.0.0"
   },
   "files": [
+    "dist",
     "index.js",
-    "src",
-    "bin"
+    "index.d.ts",
+    "src/context/*.js",
+    "src/context/*.jsx",
+    "src/context/*.d.ts",
+    "src/helper/*.js",
+    "src/helper/*.d.ts",
+    "bin/*.js"
   ],
   "peerDependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
-  }
+  },
+  "types": "./dist/index.d.ts"
 }

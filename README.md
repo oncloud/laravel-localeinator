@@ -31,6 +31,31 @@ By default, this package fetches translations from a Laravel route that serves t
 
 ---
 
+## TypeScript
+
+The package includes declarations and ships ready-to-run ESM JavaScript. Consumers do not need a TypeScript compiler at runtime. Dynamic translation keys remain strings; types cannot verify dictionaries fetched from Laravel.
+
+```tsx
+import { useLocalization, type Translate } from '@mcmuffindk/laravel-localeinator';
+
+function Greeting() {
+    const localization = useLocalization();
+    // The existing hook returns undefined outside a provider.
+    if (!localization) return null;
+    return <p>{localization.t('messages.welcome', { name: 'Ada' })}</p>;
+}
+
+// An app-owned key subset restricts calls, without validating remote JSON.
+type AppKey = 'messages.welcome' | 'cart.items';
+type AppTranslate = Translate<AppKey>;
+```
+
+`LocalizationProviderProps`, `LocalizationValue`, `Translate`, `Replacements` and `TranslationDictionary` are exported types. Optional locale props accept explicit `undefined`. `switchLocale` returns `Promise<void>`.
+
+`availableLocales` is `unknown[]`: the endpoint is checked as an array, while its elements remain untrusted. Narrow an element with `typeof locale === 'string'` before using it as a locale. Named replacement objects can contain arbitrary values, which are stringified as before. A numeric second argument to `t` is the count and takes precedence over a third count argument.
+
+---
+
 ## **Laravel Backend Setup**
 
 ### **Expose all available languages**
@@ -270,3 +295,19 @@ This package is licensed under the [GNU GPLv3 License](LICENSE).
 ## **Contributing**
 
 Contributions are welcome! If you find a bug or have a suggestion for improvement, please submit an issue or pull request.
+
+## Development
+
+Use the committed Yarn 1 lockfile. Build before running tests when installation scripts are disabled:
+
+```bash
+yarn install --frozen-lockfile --ignore-scripts
+yarn typecheck
+yarn build
+yarn test
+yarn test:consumers
+```
+
+`prepare` builds local/Git installations and normal npm tarballs. Published tarballs contain JavaScript and declarations and work with installation scripts disabled. The consumer check installs a real tarball outside this repository, tests SSR, browser bundling, the installed CLI and strict declaration consumers. Its temporary esbuild installation is only a compatibility test tool; the library build uses TypeScript directly.
+
+The runtime and CLI are tested on Node 22, 24 and 26; declarations are checked with TypeScript 5.9.3 and 7.1.2 in both NodeNext and bundler resolution modes. Existing deep import paths are retained. The npm package remains ESM.
