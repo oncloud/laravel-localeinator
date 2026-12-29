@@ -22,8 +22,10 @@ A React package that enables localization using **Laravel lang files**. This pac
 To install the package, run:
 
 ```bash
-npm install @mcmuffindk/laravel-localeinator
+npm install @mcmuffindk/laravel-localeinator react@^19 react-dom@^19
 ```
+
+React and React DOM 19 are peer dependencies: use the versions already installed by your app to avoid duplicate React instances.
 
 By default, this package fetches translations from a Laravel route that serves them as JSON responses. You need to set up your Laravel backend to expose the translations as JSON.
 
@@ -51,14 +53,14 @@ Add the following routes to `routes/web.php` to serve translations:
 #### **Option 1: Serve translations from JSON files**
 ```php
 Route::get('/lang/{locale}', function ($locale) {
-    $path = resource_path("lang/$locale.json");
+    $path = base_path("lang/$locale.json");
     
     if (!File::exists($path)) {
         abort(404);
     }
     
     return response()->file($path);
-}
+})->where('locale', '[A-Za-z0-9_-]+');
 ```
 
 #### **Option 2: Serve translations directly from php files**
@@ -70,7 +72,9 @@ Route::get('/lang/{locale}', function ($locale) {
         abort(404, "Locale not found");
     }
 
-    $translations = collect(File::allFiles($langPath))->reduce(function ($carry, $file) {
+    $translations = collect(File::allFiles($langPath))
+        ->filter(fn($file) => $file->getExtension() === 'php')
+        ->reduce(function ($carry, $file) {
         $relativePath = trim($file->getRelativePath(), '/');
         $filename = pathinfo($file->getFilename(), PATHINFO_FILENAME);
 
@@ -92,20 +96,19 @@ Route::get('/lang/{locale}', function ($locale) {
     }, []);
 
     return response()->json($translations);
-});
+})->where('locale', '[A-Za-z0-9_-]+');
 ```
 
-[//]: # (**Export Laravel Translations as JSON**:)
+### Export PHP translations as JSON
 
-[//]: # ()
-[//]: # (Run the following artisan command to generate JSON translations:)
+Run the following command from the Laravel application root (or pass the path to your lang directory):
 
-[//]: # ()
-[//]: # (```bash)
+```bash
+npx laravel-localeinator
+npx laravel-localeinator resources/lang
+```
 
-[//]: # (php artisan lang:publish)
-
-[//]: # (```)
+The exporter reads static PHP arrays, including nested groups, and regenerates PHP-backed group keys in each locale JSON file. Existing unrelated JSON-only keys are preserved. A PHP group with the same top-level key takes precedence. Remove obsolete generated groups manually if the source PHP file is deleted. Dynamic PHP expressions are not executed; malformed inputs are rejected before any locale files are written.
 
 ---
 
@@ -117,15 +120,14 @@ Wrap your root component with the `LocalizationProvider` and set the `defaultLoc
 
 ```jsx
 import React from 'react';
-import ReactDOM from 'react-dom';
+import { createRoot } from 'react-dom/client';
 import { LocalizationProvider } from '@mcmuffindk/laravel-localeinator';
 import App from './App';
 
-ReactDOM.render(
+createRoot(document.getElementById('root')).render(
     <LocalizationProvider defaultLocale="en" fallbackLocale="en">
         <App />
-    </LocalizationProvider>,
-    document.getElementById('root')
+    </LocalizationProvider>
 );
 ```
 
@@ -146,7 +148,7 @@ const MyComponent = () => {
 
     return (
         <div>
-            <h1>{t('welcome_message', null, { name: 'John' })}</h1>
+            <h1>{t('welcome_message', { name: 'John' })}</h1>
             <p>Current Locale: {locale}</p>
 
             <h3>Switch Locale:</h3>
@@ -165,57 +167,6 @@ const MyComponent = () => {
 
 export default MyComponent;
 ```
-
-[//]: # (---)
-
-[//]: # ()
-[//]: # (### **3. Translation JSON File Example**)
-
-[//]: # ()
-[//]: # (Example `resources/lang/en.json`:)
-
-[//]: # ()
-[//]: # (```json)
-
-[//]: # ({)
-
-[//]: # (    "welcome_message": "Welcome, :name!",)
-
-[//]: # (    "item_count": {)
-
-[//]: # (        "one": "There is one item.",)
-
-[//]: # (        "other": "There are :count items.")
-
-[//]: # (    },)
-
-[//]: # (    "missing_key": "This is a fallback key")
-
-[//]: # (})
-
-[//]: # (```)
-
-[//]: # ()
-[//]: # (Example `resources/lang/fr.json`:)
-
-[//]: # ()
-[//]: # (```json)
-
-[//]: # ({)
-
-[//]: # (    "welcome_message": "Bienvenue, :name!",)
-
-[//]: # (    "item_count": {)
-
-[//]: # (        "one": "Il y a un article.",)
-
-[//]: # (        "other": "Il y a :count articles.")
-
-[//]: # (    })
-
-[//]: # (})
-
-[//]: # (```)
 
 ---
 
@@ -276,7 +227,7 @@ t('people_count', 5);  // Output: "There are 5 people."
 
 **Fallback for Missing Keys**:
 
-If a key is not found in the current locale, the key itself is returned:
+If a key is not found in the current locale, the fallback locale is checked first. If neither locale contains a string translation for the key, the key itself is returned. An explicitly empty string remains empty. Both nested PHP keys (such as `messages.welcome`) and literal JSON keys containing dots are supported:
 
 ```jsx
 t('nonexistent_key'); // Output: "nonexistent_key"
@@ -286,7 +237,7 @@ t('nonexistent_key'); // Output: "nonexistent_key"
 
 ## **Loading State**
 
-You can display a loading indicator while translations are being fetched:
+The initial render (including SSR) uses the default locale and shows a loading state. The saved browser preference is read after mounting; blocked or unavailable storage does not prevent localization. Rapid changes apply only the most recently requested locale. You can display a loading indicator while translations are being fetched:
 
 ```jsx
 if (loading) {

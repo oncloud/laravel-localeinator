@@ -1,103 +1,119 @@
-import fs from "fs";
-import Engine from "php-parser";
+import fs from 'node:fs';
+import path from 'node:path';
+import Engine from 'php-parser';
 
-const parser = new Engine();
+const parser = new Engine({ parser: { suppressErrors: false } });
 
-const writeTranslationsToFile = (path, lang, translations) => {
-
-    if (!fs.existsSync(path)) {
-        fs.mkdirSync(path);
+const staticValue = (node) => {
+    switch (node?.kind) {
+        case 'string':
+        case 'boolean':
+            return node.value;
+        case 'number': {
+            const number = Number(node.value);
+            if (Number.isFinite(number)) return number;
+            break;
+        }
+        case 'nullkeyword':
+            return null;
+        case 'unary':
+            if (['+', '-'].includes(node.type) && node.what?.kind === 'number') {
+                return node.type === '-' ? -staticValue(node.what) : staticValue(node.what);
+            }
+            break;
+        case 'bin':
+            if (node.type === '.') {
+                const left = staticValue(node.left);
+                const right = staticValue(node.right);
+                if (typeof left === 'string' && typeof right === 'string') return left + right;
+            }
+            break;
+        case 'array': {
+            const entries = new Map();
+            let nextIndex = 0;
+            for (const item of node.items) {
+                if (!item || item.kind !== 'entry' || item.byRef || item.unpack) {
+                    throw new Error('Unsupported PHP array entry');
+                }
+                let key = item.key === null ? nextIndex : staticValue(item.key);
+                if (typeof key === 'string' && /^(?:0|-?[1-9]\d*)$/.test(key) && Number.isSafeInteger(Number(key))) {
+                    key = Number(key);
+                }
+                if (typeof key !== 'string' && !Number.isSafeInteger(key)) {
+                    throw new Error('Expected a literal string or integer PHP array key');
+                }
+                if (typeof key === 'number') nextIndex = Math.max(nextIndex, key + 1);
+                entries.set(String(key), staticValue(item.value));
+            }
+            // PHP arrays with consecutive zero-based keys are JSON arrays.
+            if (entries.size && [...entries.keys()].every((key, i) => key === String(i))) {
+                return [...entries.values()];
+            }
+            return Object.fromEntries(entries);
+        }
     }
-    fs.writeFileSync(`${path}/${lang}.json`, JSON.stringify(translations, null, 2));
+    throw new Error('Unsupported PHP expression: ' + (node?.kind ?? 'unknown'));
 };
 
 const readTranslationsFromFile = (file) => {
-    let langFile = fs.readFileSync(file);
-    const parsedFile = parser.parseCode(langFile).children[0].expr.items;
-    let translations = {};
-
-    for (let i = 0; i < parsedFile.length; i++) {
-        translations[parsedFile[i].key.value] = parsedFile[i].value.value;
-    }
-    return translations;
-};
-
-const getLangFiles = (path) => {
-    const langDir = fs.readdirSync(path);
-    let files = [];
-
-    for (let i = 0; i < langDir.length; i++) {
-        if (fs.statSync(path + '/' + langDir[i]).isDirectory()) {
-            let returnedFiles = getLangFiles(path + '/' + langDir[i]);
-            files.push({ [langDir[i]]: returnedFiles });
-        } else if ((path + '/' + langDir[i]).endsWith('.php')) {
-            files.push(langDir[i]);
+    try {
+        const ast = parser.parseCode(fs.readFileSync(file, 'utf8'));
+        const statements = ast.children.filter(node => node.kind !== 'noop' && !(
+            node.kind === 'declare' && node.mode === 'none' && node.children.length === 0 &&
+            node.directives.length === 1 && node.directives[0].key.name === 'strict_types' &&
+            node.directives[0].value.kind === 'number' && ['0', '1'].includes(node.directives[0].value.value)
+        ));
+        if (statements.length !== 1 || statements[0].kind !== 'return' || statements[0].expr?.kind !== 'array') {
+            throw new Error('Expected a file returning a literal PHP array');
         }
+        return staticValue(statements[0].expr);
+    } catch (error) {
+        throw new Error(file + ': ' + error.message, { cause: error });
     }
-
-    return files;
 };
 
-const parseLangFiles = (langPath = 'lang') => {
-    const langFiles = getLangFiles(langPath);
-    let translations = {};
+const parseLangFiles = (langPath) => {
+    const translations = new Map();
+    const entries = fs.readdirSync(langPath, { withFileTypes: true })
+        .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
-    const setNestedValue = (obj, path, value) => {
-        const keys = path.split('.');
-        let current = obj;
-        keys.forEach((key, index) => {
-            if (!current[key]) {
-                current[key] = {};
-            }
-            if (index === keys.length - 1) {
-                current[key] = value;
-            }
-            current = current[key];
-        });
-    };
-
-    const traverseFiles = (files, parentPath = "") => {
-        files.forEach(item => {
-            if (typeof item === "string") {
-                const dotNotationKey = parentPath
-                    ? `${parentPath}.${item.split(".")[0]}`
-                    : item.split(".")[0];
-                const langFile = `${langPath}/${parentPath ? parentPath.replace(/\./g, '/') + '/' : ''}${item}`;
-                const fileContent = readTranslationsFromFile(langFile);
-                setNestedValue(translations, dotNotationKey, fileContent);
-            } else if (typeof item === "object" && !Array.isArray(item)) {
-                for (const [dir, nestedFiles] of Object.entries(item)) {
-                    const newParentPath = parentPath ? `${parentPath}.${dir}` : dir;
-                    traverseFiles(nestedFiles, newParentPath);
-                }
-            }
-        });
-    };
-
-    traverseFiles(langFiles);
-
-    return translations;
-};
-
-const getAvailableLanguages = (path) => {
-    const langDir = fs.readdirSync(path);
-    let languages = [];
-
-    for (let i = 0; i < langDir.length; i++) {
-        if (fs.statSync(path + '/' + langDir[i]).isDirectory() && langDir[i] !== 'vendor') {
-            languages.push(langDir[i]);
+    for (const entry of entries) {
+        const file = path.join(langPath, entry.name);
+        if (!entry.isDirectory() && !(entry.isFile() && entry.name.endsWith('.php'))) continue;
+        const key = entry.isDirectory() ? entry.name : path.basename(entry.name, '.php');
+        if (translations.has(key)) {
+            throw new Error('Conflicting translation group: ' + file);
         }
+        translations.set(key, entry.isDirectory() ? parseLangFiles(file) : readTranslationsFromFile(file));
     }
-
-    return languages;
+    return Object.fromEntries(translations);
 };
 
-export const main = (path = 'lang') => {
-    const languages = getAvailableLanguages(path);
+const readExistingJson = (file) => {
+    if (!fs.existsSync(file)) return {};
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+        throw new Error(file + ': Expected a JSON object');
+    }
+    return data;
+};
 
-    languages.forEach(lang => {
-        const translations = parseLangFiles(`${path}/${lang}`);
-        writeTranslationsToFile(path, lang, translations);
-        console.log(`Successfully parsed "${lang}" translations.`);
+export const main = (langPath = 'lang') => {
+    const languages = fs.readdirSync(langPath, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && entry.name !== 'vendor')
+        .map(entry => entry.name).sort();
+
+    // Parse and validate every input before writing anything. Retain unrelated
+    // JSON-only translation keys; PHP group keys are regenerated on every run.
+    const results = languages.map(lang => {
+        const file = path.join(langPath, lang + '.json');
+        return {
+            lang, file,
+            data: { ...readExistingJson(file), ...parseLangFiles(path.join(langPath, lang)) },
+        };
     });
+    for (const { lang, file, data } of results) {
+        fs.writeFileSync(file, JSON.stringify(data, null, 2));
+        console.log('Successfully parsed "' + lang + '" translations.');
+    }
 };
