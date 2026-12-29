@@ -10,8 +10,14 @@ const staticValue = (node) => {
         case 'boolean':
             return node.value;
         case 'number': {
-            const number = Number(node.value);
-            if (Number.isFinite(number)) return number;
+            const literal = node.value.replace(/_/g, '');
+            // PHP permits a leading zero to denote octal. JavaScript Number()
+            // would otherwise interpret e.g. 012 as decimal 12.
+            const number = /^0[0-7]+$/.test(literal)
+                ? Number.parseInt(literal, 8)
+                : Number(literal);
+            const integerLiteral = /^(?:0[xob][0-9a-f]+|[0-9]+)$/i.test(literal);
+            if (Number.isFinite(number) && (!integerLiteral || Number.isSafeInteger(number))) return number;
             break;
         }
         case 'nullkeyword':

@@ -23,7 +23,7 @@ test('CLI preserves JSON-only translations and reads nested static PHP groups de
     const { write, run, read, dir } = fixture(t);
     write('en.json', JSON.stringify({ 'Hello.world': 'JSON only', messages: { obsolete: 'old' } }));
     write('fr.json', JSON.stringify({ greeting: 'Salut' }));
-    write('en/messages.php', "<?php return ['title' => 'Welcome', 'nested' => ['child' => 'Text'], 'list' => ['one', 'two'], 'empty' => '', '__proto__' => 'safe', 'concat' => 'a' . 'b', 'number' => -2, 'active' => true, 'none' => null];");
+    write('en/messages.php', "<?php return ['title' => 'Welcome', 'nested' => ['child' => 'Text'], 'list' => ['one', 'two'], 'empty' => '', '__proto__' => 'safe', 'concat' => 'a' . 'b', 'number' => -2, 'octal' => 012, 'separated' => 1_000, 'hex' => 0xFF, 'binary' => 0b10, 'active' => true, 'none' => null];");
     write('en/sub.dir/foo.bar.php', "<?php declare(strict_types=1); return ['key' => 'value'];");
     write('en/ignore.txt', 'not PHP');
     write('vendor/demo/en.php', "<?php return ['ignored' => 'yes'];");
@@ -39,6 +39,10 @@ test('CLI preserves JSON-only translations and reads nested static PHP groups de
     assert.equal(data.messages.__proto__, 'safe');
     assert.equal(data.messages.concat, 'ab');
     assert.equal(data.messages.number, -2);
+    assert.equal(data.messages.octal, 10);
+    assert.equal(data.messages.separated, 1000);
+    assert.equal(data.messages.hex, 255);
+    assert.equal(data.messages.binary, 2);
     assert.equal(data.messages.active, true);
     assert.equal(data.messages.none, null);
     assert.equal(data.messages.obsolete, undefined);

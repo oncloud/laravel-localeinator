@@ -72,3 +72,36 @@ test('server markup hydrates safely, persisted locale loads after mount and the 
         delete globalThis.IS_REACT_ACT_ENVIRONMENT;
     }
 });
+
+test('blocked browser storage does not prevent loading and switching locales', async () => {
+    const dom = new JSDOM('<div id="root"></div>', { url: 'https://example.test' });
+    Object.defineProperty(dom.window, 'localStorage', {
+        get() { throw new Error('Storage disabled'); },
+    });
+    const previousAxiosGet = axios.get;
+    globalThis.window = dom.window;
+    globalThis.document = dom.window.document;
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    axios.get = async url => ({ data: url.endsWith('available-locales') ? ['en', 'da'] : { hi: url.endsWith('/da') ? 'Hej' : 'Hello' } });
+    const { createRoot } = await import('react-dom/client');
+    let latest;
+    const Probe = () => {
+        latest = useLocalization();
+        return React.createElement('p', null, latest.t('hi'));
+    };
+    const root = createRoot(document.getElementById('root'));
+    try {
+        await act(async () => root.render(React.createElement(LocalizationProvider, null, React.createElement(Probe))));
+        assert.equal(latest.t('hi'), 'Hello');
+        await act(async () => { await latest.switchLocale('da'); });
+        assert.equal(latest.locale, 'da');
+        assert.equal(latest.t('hi'), 'Hej');
+    } finally {
+        await act(async () => root.unmount());
+        axios.get = previousAxiosGet;
+        dom.window.close();
+        delete globalThis.window;
+        delete globalThis.document;
+        delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+    }
+});

@@ -45,12 +45,12 @@ const pluralize = (translation, count) => {
 
 export const translate = (translations, fallbackTranslations, key, variables = {}, count = null) => {
     const current = resolveKey(translations, key);
-    const fallback = resolveKey(fallbackTranslations, key);
+    const fallback = typeof current === 'string' ? undefined : resolveKey(fallbackTranslations, key);
     let translation = typeof current === 'string'
         ? current
         : typeof fallback === 'string' ? fallback : key;
 
-    if (typeof variables === 'number' && count === null) {
+    if (typeof variables === 'number') {
         count = variables;
         variables = {};
     }

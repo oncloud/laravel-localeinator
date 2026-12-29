@@ -26,6 +26,7 @@ test('named and scalar replacement, zero count and explicit ranges', () => {
     assert.equal(t('total', 0), '0 items');
     assert.equal(t('total', 1), 'One item');
     assert.equal(t('total', 5), '5 items');
+    assert.equal(t('total', 5, 2), '5 items');
     assert.equal(t('people', 0), 'Nobody');
     assert.equal(t('people', 1), 'One person');
     assert.equal(t('people', 5), '5 people');
