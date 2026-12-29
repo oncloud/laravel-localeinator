@@ -16,6 +16,16 @@ const unsupportedExpression = (node: unknown): never => {
     throw new Error('Unsupported PHP expression: ' + String(kind ?? 'unknown'));
 };
 
+// Validate PHP spelling before removing separators: php-parser can represent
+// invalid tokens such as 08 or 1_ as number nodes. PHP's scanner permits a
+// separator between any digits (including 0_7 in legacy octal notation).
+// https://www.php.net/manual/en/language.types.integer.php
+// https://www.php.net/manual/en/language.types.float.php
+const integerLiteralPattern = /^(?:0|[1-9][0-9]*(?:_[0-9]+)*|0(?:_?[0-7])+|0[oO][0-7]+(?:_[0-7]+)*|0[xX][0-9a-fA-F]+(?:_[0-9a-fA-F]+)*|0[bB][01]+(?:_[01]+)*)$/;
+const decimalDigits = String.raw`[0-9]+(?:_[0-9]+)*`;
+const decimalFraction = String.raw`(?:${decimalDigits}\.(?:${decimalDigits})?|\.${decimalDigits})`;
+const floatLiteralPattern = new RegExp(String.raw`^(?:${decimalFraction}(?:[eE][+-]?${decimalDigits})?|${decimalDigits}[eE][+-]?${decimalDigits})$`);
+
 // The parser's declarations describe a broad AST. Validate the fields used by
 // this deliberately small static-expression whitelist before reading them.
 const staticValue = (node: unknown): StaticValue => {
@@ -31,13 +41,14 @@ const staticValue = (node: unknown): StaticValue => {
             break;
         case 'number': {
             if (typeof node.value !== 'string') break;
+            const integerLiteral = integerLiteralPattern.test(node.value);
+            if (!integerLiteral && !floatLiteralPattern.test(node.value)) break;
             const literal = node.value.replace(/_/g, '');
             // PHP permits a leading zero to denote octal. JavaScript Number()
             // would otherwise interpret e.g. 012 as decimal 12.
             const number = /^0[0-7]+$/.test(literal)
                 ? Number.parseInt(literal, 8)
                 : Number(literal);
-            const integerLiteral = /^(?:0[xob][0-9a-f]+|[0-9]+)$/i.test(literal);
             if (Number.isFinite(number) && (!integerLiteral || Number.isSafeInteger(number))) return number;
             break;
         }
@@ -59,19 +70,21 @@ const staticValue = (node: unknown): StaticValue => {
         case 'array': {
             if (!isUnknownArray(node.items)) break;
             const entries = new Map<string, StaticValue>();
-            let nextIndex = 0;
+            let nextIndex: number | undefined;
             for (const item of node.items) {
                 if (!isRecord(item) || item.kind !== 'entry' || item.byRef || item.unpack) {
                     throw new Error('Unsupported PHP array entry');
                 }
-                let key: StaticValue = item.key === null ? nextIndex : staticValue(item.key);
+                let key: StaticValue = item.key === null ? nextIndex ?? 0 : staticValue(item.key);
                 if (typeof key === 'string' && /^(?:0|-?[1-9]\d*)$/.test(key) && Number.isSafeInteger(Number(key))) {
                     key = Number(key);
                 }
                 if (typeof key !== 'string' && (typeof key !== 'number' || !Number.isSafeInteger(key))) {
                     throw new Error('Expected a literal string or integer PHP array key');
                 }
-                if (typeof key === 'number') nextIndex = Math.max(nextIndex, key + 1);
+                // PHP 8.3+ appends after the greatest integer key even when it
+                // is negative. String keys do not establish an integer index.
+                if (typeof key === 'number') nextIndex = nextIndex === undefined ? key + 1 : Math.max(nextIndex, key + 1);
                 entries.set(String(key), staticValue(item.value));
             }
             // PHP arrays with consecutive zero-based keys are JSON arrays.

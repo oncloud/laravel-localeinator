@@ -168,3 +168,25 @@ test('a synchronous abort listener may publish a newer authoritative locale', as
     assert.equal(store.__('hello'), 'fr');
     assert.equal(store.getSnapshot().loading, false);
 });
+
+test('cache admission protects next-snapshot primary and fallback versions at the minimum limit', async () => {
+    const store = createLocalizationStore({
+        locale: 'da', version: 'da1', translations: { hello: 'Hej' },
+        fallbackLocale: 'en', fallbackVersion: 'en1', fallbackTranslations: { missing: 'English' },
+    }, { maxCachedLocales: 2 });
+    await store.update({
+        locale: 'da', version: 'da1',
+        fallbackLocale: 'fr', fallbackVersion: 'fr1', fallbackTranslations: { missing: 'French' },
+    });
+    assert.equal(store.__('hello'), 'Hej');
+    assert.equal(store.__('missing'), 'French');
+    assert.equal(store.getSnapshot().error, null);
+    assert.equal(store.getRequestHeaders()['X-Localeinator-Version'], 'da1');
+    await store.update({
+        locale: 'de', version: 'de1', translations: { hello: 'Hallo' },
+        fallbackLocale: 'fr', fallbackVersion: 'fr1',
+    });
+    assert.equal(store.__('hello'), 'Hallo');
+    assert.equal(store.__('missing'), 'French');
+    assert.equal(store.getSnapshot().error, null);
+});

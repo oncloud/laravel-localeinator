@@ -96,9 +96,19 @@ export function createLocalizationStore(initial: LocalizationPayload, options: L
         cache.delete(locale);
         cache.set(locale, { version, dictionary });
         while (cache.size > limit) {
-            const oldest = cache.keys().next().value;
-            if (oldest === undefined) break;
-            cache.delete(oldest);
+            // Metadata-only updates may still need either cached dictionary.
+            // Reserve both next-snapshot versions before admitting new entries.
+            let removed = false;
+            for (const [name, entry] of cache) {
+                const needed = name === metadata.locale && entry.version === metadata.version ||
+                    name === metadata.fallbackLocale && entry.version === metadata.fallbackVersion;
+                if (!needed) {
+                    cache.delete(name);
+                    removed = true;
+                    break;
+                }
+            }
+            if (!removed) break;
         }
     };
     const remember = (payload: LocalizationPayload, meta: LocalizationMetadata): void => {
