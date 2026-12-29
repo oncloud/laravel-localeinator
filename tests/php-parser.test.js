@@ -77,3 +77,31 @@ test('unsupported PHP or invalid JSON causes a nonzero exit before overwriting a
     assert.notEqual(result.status, 0);
     assert.equal(read('en.json'), original);
 });
+
+test('CLI follows shared symlinked groups and locale directories but rejects cycles before writes', t => {
+    const { dir, write, run, read } = fixture(t);
+    const shared = fs.mkdtempSync(path.join(os.tmpdir(), 'localeinator-shared-'));
+    t.after(() => fs.rmSync(shared, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(shared, 'groups'));
+    fs.mkdirSync(path.join(shared, 'da'));
+    fs.writeFileSync(path.join(shared, 'groups', 'common.php'), "<?php return ['welcome' => 'Welcome'];");
+    fs.writeFileSync(path.join(shared, 'da', 'messages.php'), "<?php return ['hello' => 'Hej'];");
+    write('en/base.php', "<?php return ['hello' => 'Hello'];");
+    fs.symlinkSync(path.join(shared, 'groups', 'common.php'), path.join(dir, 'en', 'linked.php'));
+    fs.symlinkSync(path.join(shared, 'groups'), path.join(dir, 'en', 'shared'), 'dir');
+    fs.symlinkSync(path.join(shared, 'da'), path.join(dir, 'da'), 'dir');
+    let result = run();
+    assert.equal(result.status, 0, result.stderr);
+    const english = read('en.json');
+    const danish = read('da.json');
+    assert.equal(JSON.parse(english).linked.welcome, 'Welcome');
+    assert.equal(JSON.parse(english).shared.common.welcome, 'Welcome');
+    assert.equal(JSON.parse(danish).messages.hello, 'Hej');
+    fs.symlinkSync(path.join(dir, 'en'), path.join(dir, 'en', 'cycle'), 'dir');
+    fs.writeFileSync(path.join(shared, 'da', 'messages.php'), "<?php return ['hello' => 'Hejsa'];");
+    result = run();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Cyclic translation directory/);
+    assert.equal(read('en.json'), english);
+    assert.equal(read('da.json'), danish);
+});

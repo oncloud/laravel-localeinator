@@ -108,7 +108,7 @@ npx laravel-localeinator
 npx laravel-localeinator resources/lang
 ```
 
-The exporter reads static PHP arrays, including nested groups, and regenerates PHP-backed group keys in each locale JSON file. Existing unrelated JSON-only keys are preserved. A PHP group with the same top-level key takes precedence. Remove obsolete generated groups manually if the source PHP file is deleted. Dynamic PHP expressions are not executed; malformed inputs are rejected before any locale files are written.
+The exporter reads static PHP arrays, including nested groups and symlinked translation files or directories, and regenerates PHP-backed group keys in each locale JSON file. Existing unrelated JSON-only keys are preserved. A PHP group with the same top-level key takes precedence. Remove obsolete generated groups manually if the source PHP file is deleted. Dynamic PHP expressions are not executed; malformed inputs and cyclic directory links are rejected before any locale files are written.
 
 ---
 

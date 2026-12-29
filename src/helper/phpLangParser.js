@@ -78,19 +78,27 @@ const readTranslationsFromFile = (file) => {
     }
 };
 
-const parseLangFiles = (langPath) => {
+const entryType = (entry, file) => entry.isSymbolicLink() ? fs.statSync(file) : entry;
+
+const parseLangFiles = (langPath, ancestors = new Set()) => {
+    const realPath = fs.realpathSync(langPath);
+    if (ancestors.has(realPath)) {
+        throw new Error('Cyclic translation directory: ' + langPath);
+    }
+    const nextAncestors = new Set(ancestors).add(realPath);
     const translations = new Map();
     const entries = fs.readdirSync(langPath, { withFileTypes: true })
         .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
     for (const entry of entries) {
         const file = path.join(langPath, entry.name);
-        if (!entry.isDirectory() && !(entry.isFile() && entry.name.endsWith('.php'))) continue;
-        const key = entry.isDirectory() ? entry.name : path.basename(entry.name, '.php');
+        const type = entryType(entry, file);
+        if (!type.isDirectory() && !(type.isFile() && entry.name.endsWith('.php'))) continue;
+        const key = type.isDirectory() ? entry.name : path.basename(entry.name, '.php');
         if (translations.has(key)) {
             throw new Error('Conflicting translation group: ' + file);
         }
-        translations.set(key, entry.isDirectory() ? parseLangFiles(file) : readTranslationsFromFile(file));
+        translations.set(key, type.isDirectory() ? parseLangFiles(file, nextAncestors) : readTranslationsFromFile(file));
     }
     return Object.fromEntries(translations);
 };
@@ -106,7 +114,7 @@ const readExistingJson = (file) => {
 
 export const main = (langPath = 'lang') => {
     const languages = fs.readdirSync(langPath, { withFileTypes: true })
-        .filter(entry => entry.isDirectory() && entry.name !== 'vendor')
+        .filter(entry => entry.name !== 'vendor' && entryType(entry, path.join(langPath, entry.name)).isDirectory())
         .map(entry => entry.name).sort();
 
     // Parse and validate every input before writing anything. Retain unrelated
