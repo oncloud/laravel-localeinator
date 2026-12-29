@@ -40,6 +40,7 @@ export const LocalizationProvider = ({
     const currentLocale = useRef(defaultLocale);
     const requestedLocale = useRef<string | null>(null);
     const initialized = useRef(false);
+    const pendingLoad = useRef<{ locale: string; promise: Promise<void> } | null>(null);
     const loader = useRef<LocaleLoader | null>(null);
     if (!loader.current) {
         loader.current = createLocaleLoader(async (name, signal) =>
@@ -48,7 +49,7 @@ export const LocalizationProvider = ({
     }
     const localeLoader = loader.current;
 
-    const loadLocale = useCallback(async (newLocale: string): Promise<void> => {
+    const loadLocale = useCallback((newLocale: string): Promise<void> => {
         requestedLocale.current = newLocale;
         setLoading(true);
         const reportErrors = (errors: LocaleFailure[]): void => {
@@ -56,7 +57,7 @@ export const LocalizationProvider = ({
                 console.error('Failed to load translations for locale: ' + failure.locale, failure.error);
             }
         };
-        await localeLoader.load(newLocale, fallbackLocale, {
+        const promise = localeLoader.load(newLocale, fallbackLocale, {
             onReady: result => {
                 reportErrors(result.errors);
                 if (result.translations) {
@@ -76,11 +77,17 @@ export const LocalizationProvider = ({
                 reportErrors(result.errors);
                 setFallbackTranslations(result.fallbackTranslations);
             },
-        });
+        }).then(() => {});
+        const pending = { locale: newLocale, promise };
+        pendingLoad.current = pending;
+        const clear = (): void => { if (pendingLoad.current === pending) pendingLoad.current = null; };
+        void promise.then(clear, clear);
+        return promise;
     }, [fallbackLocale, localeLoader]);
 
     const switchLocale = useCallback(async (newLocale: string): Promise<void> => {
         if (newLocale !== requestedLocale.current) await loadLocale(newLocale);
+        else if (pendingLoad.current?.locale === newLocale) await pendingLoad.current.promise;
     }, [loadLocale]);
 
     const t = useCallback<Translate>((key, variables = {}, count = null) =>

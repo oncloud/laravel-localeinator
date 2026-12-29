@@ -8,10 +8,11 @@ The migration starts at PR #15 head `d92c3c556efec401fd8e17cbfe82682ad0b4439b`. 
 | --- | --- | --- |
 | axios | Kept; existing range and lock resolution unchanged | Applications can configure the shared Axios client through defaults, adapters and interceptors. |
 | php-parser | Kept at the existing lock resolution | Correct PHP tokenization and AST construction are substantially more involved than evaluating the supported static expression subset. |
-| react / react-dom | Existing React 19 peers and test dependencies unchanged | Real integration requirements; no bundled React runtime. |
+| react / react-dom | Existing React 19 ranges and test resolutions; peers now optional at package level | Real integration requirements; no bundled React runtime. |
 | @types/react | Added type dependency | Public declarations reference ReactNode and ReactElement, so consumers must receive the declarations. Adds no executable runtime. |
 | typescript | Added development dependency, 7.1.2 | Direct compiler build and strict checking; not needed by installed consumers. |
 | @types/node | Added development dependency, major 22 | CLI compilation; does not appear in the root public declaration graph. |
+| vue / svelte | Added development dependencies and optional framework peers | Compile and test the requested thin adapters; unrelated frameworks are never installed for consumers. |
 | jsdom | Existing development dependency unchanged | Real hydration and browser lifecycle regressions. |
 
 No new executable runtime dependency, bundler, schema validator or test framework is added. The isolated consumer test installs esbuild temporarily to verify browser compatibility and the historical `.jsx` import; esbuild is not a library or build dependency. TypeScript's native platform packages are optional development transitive dependencies.
@@ -45,4 +46,6 @@ CI runs frozen Yarn installation, strict checking, build and all regressions on 
 
 PHP validation still completes for every locale before any output is written. JSON-only keys survive; PHP-backed groups take precedence. This preserves the existing guarantee for input failures, not a multi-file transaction guarantee for disk failures.
 
-The existing MIT manifest versus GPLv3 LICENSE/README mismatch is only recorded; no license or release change is part of this migration.
+The existing MIT manifest versus GPLv3 LICENSE/README mismatch is only recorded; existing license files/fields are unchanged. Resolve this separately before any public release; this PR does not publish.
+
+The later additive Laravel-authoritative core and adapters are described in [the integration guide](laravel-integration.md). Framework peers are optional at package level; the legacy React root still requires React in the consuming app. The core entry and its declaration graph import no framework. New Laravel string APIs share the legacy pure pipeline with a Laravel policy, preserving old t behavior. Native fetch is available through the new injected loader while Axios remains compatible for legacy consumers.

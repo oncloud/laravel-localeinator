@@ -1,4 +1,4 @@
-import type { TranslationDictionary } from '../types.js';
+import type { TranslationDictionary } from '../core/types.js';
 
 export interface LocaleFailure {
     locale: string;

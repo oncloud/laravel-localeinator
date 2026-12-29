@@ -14,7 +14,13 @@
     "src/types.ts",
     "src/context/*.ts",
     "src/helper/translate.ts",
-    "src/helper/localeLoader.ts"
+    "src/helper/localeLoader.ts",
+    "core.ts",
+    "react.ts",
+    "vue.ts",
+    "svelte.ts",
+    "src/core/**/*.ts",
+    "src/laravel/**/*.ts"
   ],
   "exclude": [
     "dist",

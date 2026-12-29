@@ -124,3 +124,35 @@ test('StrictMode cleanup cancels obsolete loads and ignores their late results',
         if (mounted) await act(async () => root.unmount());
     }
 });
+
+test('concurrent callers of the same locale switch all await its active request', async t => {
+    const dom = browser(t);
+    const previousGet = axios.get;
+    t.after(() => { axios.get = previousGet; });
+    let complete;
+    axios.get = async url => {
+        if (url.endsWith('available-locales')) return { data: ['en', 'da'] };
+        if (url.endsWith('/en')) return { data: { hello: 'Hello' } };
+        return new Promise(resolve => { complete = () => resolve({ data: { hello: 'Hej' } }); });
+    };
+    const { createRoot } = await import('react-dom/client');
+    const root = createRoot(dom.window.document.getElementById('root'));
+    let latest;
+    const Probe = () => { latest = useLocalization(); return null; };
+    try {
+        await act(async () => root.render(React.createElement(LocalizationProvider, null, React.createElement(Probe))));
+        let first, second, firstFinished = false, secondFinished = false;
+        await act(async () => {
+            first = latest.switchLocale('da').then(() => { firstFinished = true; });
+            second = latest.switchLocale('da').then(() => { secondFinished = true; });
+            await Promise.resolve();
+        });
+        assert.equal(firstFinished, false);
+        assert.equal(secondFinished, false);
+        await act(async () => { complete(); await Promise.all([first, second]); });
+        assert.equal(firstFinished, true);
+        assert.equal(secondFinished, true);
+        assert.equal(latest.locale, 'da');
+        assert.equal(latest.t('hello'), 'Hej');
+    } finally { await act(async () => root.unmount()); }
+});

@@ -1,22 +1,5 @@
-import type { Replacements } from '../types.js';
-
-const owns = (object: unknown, key: string): object is Record<string, unknown> =>
-    object !== null && typeof object === 'object' &&
-    Object.prototype.hasOwnProperty.call(object, key);
-
-const resolveKey = (translations: unknown, key: string): unknown => {
-    if (owns(translations, key)) return translations[key];
-    let split = key.indexOf('.');
-    while (split !== -1) {
-        const prefix = key.slice(0, split);
-        if (owns(translations, prefix)) {
-            const value = resolveKey(translations[prefix], key.slice(split + 1));
-            if (value !== undefined) return value;
-        }
-        split = key.indexOf('.', split + 1);
-    }
-    return undefined;
-};
+import type { Replacements } from '../core/types.js';
+import { owns, renderTranslation } from './translationCore.js';
 
 const pluralize = (translation: string, count: number): string => {
     const parts = translation.split('|').map(part => part.trim());
@@ -53,34 +36,30 @@ export const translate = (
     variables: Replacements = {},
     count: number | null = null,
 ): string => {
-    const current = resolveKey(translations, key);
-    const fallback = typeof current === 'string' ? undefined : resolveKey(fallbackTranslations, key);
-    let translation = typeof current === 'string'
-        ? current
-        : typeof fallback === 'string' ? fallback : key;
-
     if (typeof variables === 'number') {
         count = variables;
         variables = {};
     }
+    return renderTranslation(translations, fallbackTranslations, key, {
+        select: line => count !== null && line.includes('|') ? pluralize(line, count) : line,
+        replacements: line => {
+            // Existing scalar replacements remain supported, including with a count.
+            if ((typeof variables === 'string' || typeof variables === 'number') && count !== null) {
+                const placeholder = line.match(/:([a-zA-Z0-9_]+)/)?.[1];
+                if (placeholder !== undefined) variables = { [placeholder]: variables };
+            }
+            return {
+                pattern: /:([a-zA-Z0-9_]+)/g,
+                replace: match => {
+                    const placeholder = match.slice(1);
+                    if (owns(variables, placeholder)) return String(variables[placeholder]);
+                    if (typeof variables === 'string' || typeof variables === 'number') return String(variables);
+                    if (placeholder === 'count' && count !== null) return String(count);
 
-    if (count !== null && translation.includes('|')) {
-        translation = pluralize(translation, count);
-    }
-
-    // Existing scalar replacements remain supported, including when a count is supplied.
-    if ((typeof variables === 'string' || typeof variables === 'number') && count !== null) {
-        const match = translation.match(/:([a-zA-Z0-9_]+)/);
-        const placeholder = match?.[1];
-        if (placeholder !== undefined) variables = { [placeholder]: variables };
-    }
-
-    return translation.replace(/:([a-zA-Z0-9_]+)/g, (_match: string, placeholder: string): string => {
-        if (owns(variables, placeholder)) return String(variables[placeholder]);
-        if (typeof variables === 'string' || typeof variables === 'number') return String(variables);
-        if (placeholder === 'count' && count !== null) return String(count);
-
-        console.warn('Missing value for placeholder ":' + placeholder + '" in key "' + key + '".');
-        return ':' + placeholder;
+                    console.warn('Missing value for placeholder ":' + placeholder + '" in key "' + key + '".');
+                    return match;
+                },
+            };
+        },
     });
 };

@@ -1,13 +1,16 @@
 {
   "name": "@mcmuffindk/laravel-localeinator",
   "version": "1.0.7",
-  "description": "Localization package for Laravel applications using react",
+  "description": "Laravel localization for JavaScript, React, Vue and Svelte",
   "keywords": [
     "react",
     "laravel",
     "locale",
     "localization",
-    "translation"
+    "translation",
+    "vue",
+    "svelte",
+    "inertia"
   ],
   "homepage": "https://github.com/oncloud/laravel-localeinator#readme",
   "bugs": {
@@ -44,7 +47,9 @@
     "react-dom": "^19.0.0",
     "jsdom": "^31.3.0",
     "typescript": "7.1.2",
-    "@types/node": "^22.0.0"
+    "@types/node": "^22.0.0",
+    "vue": "3.5.48",
+    "svelte": "5.63.0"
   },
   "files": [
     "dist",
@@ -55,11 +60,37 @@
     "src/context/*.d.ts",
     "src/helper/*.js",
     "src/helper/*.d.ts",
-    "bin/*.js"
+    "bin/*.js",
+    "core.js",
+    "core.d.ts",
+    "react.js",
+    "react.d.ts",
+    "vue.js",
+    "vue.d.ts",
+    "svelte.js",
+    "svelte.d.ts",
+    "examples/laravel",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "peerDependencies": {
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "vue": "^3.3.0",
+    "svelte": "^5.0.0"
   },
-  "types": "./dist/index.d.ts"
+  "types": "./dist/index.d.ts",
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    }
+  }
 }

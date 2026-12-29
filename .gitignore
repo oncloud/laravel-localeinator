@@ -5,3 +5,4 @@
 /src/context/*.d.ts
 /src/helper/*.d.ts
 /*.tgz
+/*.d.ts

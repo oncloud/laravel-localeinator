@@ -1,7 +1,7 @@
 
 # **laravel-localeinator**
 
-A React package that enables localization using **Laravel lang files**. This package allows you to dynamically load translations, switch locales, persist the user’s preferred locale, and gracefully fall back to keys when translations are missing.
+Localization using **Laravel lang files** for JavaScript, React, Vue 3 and Svelte 5. The server-authoritative APIs consume Laravel localization props. The compatible legacy React API also supports client-side locale switching, saved preferences and HTTP loading.
 
 ---
 
@@ -19,21 +19,37 @@ A React package that enables localization using **Laravel lang files**. This pac
 
 ## **Installation**
 
-To install the package, run:
+Install the package plus the framework your app already uses. For the legacy React API:
 
 ```bash
 npm install @mcmuffindk/laravel-localeinator react@^19 react-dom@^19
 ```
 
-React and React DOM 19 are peer dependencies: use the versions already installed by your app to avoid duplicate React instances.
+React APIs require React/ReactDOM 19. Framework peers are optional at package level: a core, Vue-only or Svelte-only app does not install React. Use your app's existing framework instance.
 
 By default, this package fetches translations from a Laravel route that serves them as JSON responses. You need to set up your Laravel backend to expose the translations as JSON.
 
 ---
 
+## Frameworks and Laravel authority
+
+For new Laravel/Inertia applications, use the framework-independent core or a thin adapter. Laravel chooses locale and fallback from the user/session, and only approved `lang/` groups or JSON keys are shared. The browser does not maintain a second catalogue or choose an authoritative locale.
+
+| Entry | Purpose | Framework required |
+| --- | --- | --- |
+| `@mcmuffindk/laravel-localeinator/core.js` | Store, version cache, subscriptions and Laravel translation | None |
+| `@mcmuffindk/laravel-localeinator/react.js` | `LaravelLocalizationProvider`, `useTranslation` | React 19 |
+| `@mcmuffindk/laravel-localeinator/vue.js` | Reactive `useTranslation` composable | Vue 3 |
+| `@mcmuffindk/laravel-localeinator/svelte.js` | Reactive readable `useTranslation` | Svelte 5 |
+| `@mcmuffindk/laravel-localeinator` | Existing HTTP-based React provider/hook | React 19 |
+
+Every entry shares the same pure lookup/selection/interpolation pipeline. There is no mandatory Inertia or additional i18n dependency. The legacy root API keeps browser preferences, Axios configuration and historical `t` behavior; the new server-authoritative APIs use Laravel locale-specific plural rules.
+
+See [the integration guide](docs/laravel-integration.md) and [copyable Laravel examples](examples/laravel/README.md) for all frameworks, Alpine/vanilla, selective versioned payloads, middleware/controllers and opt-in key generation. Blade and Livewire continue to use Laravel's PHP `__` / `trans_choice` directly.
+
 ## TypeScript
 
-The package includes declarations and ships ready-to-run ESM JavaScript. Consumers do not need a TypeScript compiler at runtime. Dynamic translation keys remain strings; types cannot verify dictionaries fetched from Laravel.
+All entries include declarations and ready-to-run ESM JavaScript. The following example uses the legacy React API. Consumers do not need a TypeScript compiler at runtime. Dynamic translation keys remain strings; types cannot verify dictionaries fetched from Laravel.
 
 ```tsx
 import { useLocalization, type Translate } from '@mcmuffindk/laravel-localeinator';

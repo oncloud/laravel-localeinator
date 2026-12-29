@@ -14,6 +14,10 @@ for (const project of ['tsconfig.runtime.json', 'tsconfig.cli.json']) {
 // Keep every pre-TypeScript entrypoint and one shared instance of each module.
 const aliases = {
     'index': './dist/index.js',
+    'core': './dist/core.js',
+    'react': './dist/react.js',
+    'vue': './dist/vue.js',
+    'svelte': './dist/svelte.js',
     'src/context/LocalizationContext': '../../dist/src/context/LocalizationContext.js',
     'src/helper/translate': '../../dist/src/helper/translate.js',
     'src/helper/localeLoader': '../../dist/src/helper/localeLoader.js',

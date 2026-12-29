@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { MessageChannel } from 'node:worker_threads';
 import { JSDOM } from 'jsdom';
+import { assertFrameworkTree, frameworkConsumers } from '../tests/framework-consumers.mjs';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const packageJson = JSON.parse(await fs.readFile(path.join(repository, 'package.json'), 'utf8'));
@@ -27,7 +28,8 @@ function npmEntrypoint() {
     throw new Error('Cannot locate npm. Run this check with npm run test:consumers.');
 }
 const npmCli = npmEntrypoint();
-const consumer = await fs.mkdtemp(path.join(os.tmpdir(), 'localeinator-consumer-'));
+const temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'localeinator-consumer-'));
+const consumer = path.join(temporaryRoot, 'react');
 
 function run(command, args, cwd = consumer) {
     const result = spawnSync(command, args, {
@@ -42,6 +44,7 @@ const npm = (args, cwd) => run(process.execPath, [npmCli, ...args], cwd);
 const install = packages => npm(['install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', ...packages]);
 
 try {
+    await fs.mkdir(consumer);
     const packed = JSON.parse(npm(['pack', '--json', '--ignore-scripts', '--pack-destination', consumer], repository))[0];
     assert.ok(packed.files.some(file => file.path.endsWith('.d.ts')), 'tarball must include declarations');
     assert.ok(packed.files.some(file => file.path === packageJson.bin['laravel-localeinator']), 'tarball must include CLI');
@@ -56,6 +59,7 @@ try {
     const installed = path.join(consumer, 'node_modules', ...packageJson.name.split('/'));
     assert.ok(!realpathSync(installed).startsWith(repository), 'test must use the installed tarball');
     npm(['ls', 'react', 'react-dom']);
+    assertFrameworkTree({ npm, directory: consumer, absent: ['vue', 'svelte'], label: 'react' });
 
     await fs.writeFile(path.join(consumer, 'ssr.mjs'), `
 import assert from 'node:assert/strict';
@@ -65,9 +69,13 @@ import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { LocalizationProvider, useLocalization } from ${JSON.stringify(packageJson.name)};
 import { LocalizationProvider as Legacy } from ${JSON.stringify(packageJson.name + '/src/context/LocalizationContext.js')};
+import { LaravelLocalizationProvider, useTranslation } from ${JSON.stringify(packageJson.name + '/react.js')};
 assert.strictEqual(LocalizationProvider, Legacy);
 const fromConsumer = createRequire(import.meta.url);
 const fromPackage = createRequire(fromConsumer.resolve(${JSON.stringify(packageJson.name)}));
+for (const dependency of ['vue', 'svelte']) {
+    assert.throws(() => fromPackage.resolve(dependency), { code: 'MODULE_NOT_FOUND' });
+}
 for (const dependency of ['react', 'react-dom']) {
     assert.equal(realpathSync(fromConsumer.resolve(dependency)), realpathSync(fromPackage.resolve(dependency)));
 }
@@ -79,6 +87,13 @@ const Probe = () => {
 };
 assert.equal(renderToString(React.createElement(Probe)), '<p>outside</p>');
 assert.equal(renderToString(React.createElement(LocalizationProvider, null, React.createElement(Probe))), '<p>en:true:hello</p>');
+const LaravelProbe = () => {
+    const localization = useTranslation();
+    return React.createElement('p', null, localization.locale + ':' + localization.__('hello'));
+};
+assert.equal(renderToString(React.createElement(LaravelLocalizationProvider, {
+    localization: { locale: 'en', version: 'v1', translations: { hello: 'Hello' } },
+}, React.createElement(LaravelProbe))), '<p>en:Hello</p>');
 `);
     run(process.execPath, ['ssr.mjs']);
 
@@ -98,11 +113,13 @@ assert.equal(renderToString(React.createElement(LocalizationProvider, null, Reac
         globalName: 'LocaleinatorConsumer', write: false, metafile: true,
         stdin: { resolveDir: consumer, sourcefile: 'browser-consumer.js', contents: `
 import React, { act } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, hydrateRoot } from 'react-dom/client';
 import axios from 'axios';
 import { LocalizationProvider, useLocalization } from ${JSON.stringify(packageJson.name)};
 import { LocalizationProvider as LegacyJS } from ${JSON.stringify(packageJson.name + '/src/context/LocalizationContext.js')};
 import { LocalizationProvider as LegacyJSX } from ${JSON.stringify(packageJson.name + '/src/context/LocalizationContext.jsx')};
+import { LaravelLocalizationProvider, useTranslation } from ${JSON.stringify(packageJson.name + '/react.js')};
+const originalAxiosGet = axios.get;
 export async function smoke() {
     if (LocalizationProvider !== LegacyJS || LocalizationProvider !== LegacyJSX) throw new Error('Duplicate provider context');
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -116,6 +133,29 @@ export async function smoke() {
         await act(async () => { await value.switchLocale('da'); });
         if (value.t('hello') !== 'Hej' || value.locale !== 'da') throw new Error('Browser switch failed');
     } finally { await act(async () => root.unmount()); }
+    const target = document.getElementById('root');
+    target.innerHTML = '<p>en:Hello</p>';
+    let update;
+    const LaravelProbe = () => {
+        value = useTranslation();
+        return React.createElement('p', null, value.locale + ':' + value.__('hello'));
+    };
+    const App = () => {
+        const [localization, setLocalization] = React.useState({ locale: 'en', version: 'v1', translations: { hello: 'Hello' } });
+        update = setLocalization;
+        return React.createElement(LaravelLocalizationProvider, { localization }, React.createElement(LaravelProbe));
+    };
+    const errors = [];
+    let hydrated;
+    try {
+        await act(async () => { hydrated = hydrateRoot(target, React.createElement(React.StrictMode, null, React.createElement(App)), {
+            onRecoverableError: error => errors.push(error),
+        }); });
+        if (errors.length || target.textContent !== 'en:Hello') throw new Error('React authoritative hydration failed');
+        await act(async () => update({ locale: 'da', version: 'v2', translations: { hello: 'Hej' } }));
+        if (target.textContent !== 'da:Hej') throw new Error('React authoritative prop update failed');
+    } finally { if (hydrated) await act(async () => hydrated.unmount()); }
+    axios.get = originalAxiosGet;
 }
 ` },
     });
@@ -136,6 +176,11 @@ export async function smoke() {
 
     await fs.copyFile(path.join(repository, 'tests/consumer-types.tsx'), path.join(consumer, 'consumer.tsx'));
     await fs.copyFile(path.join(repository, 'tests/consumer-cli-types.ts'), path.join(consumer, 'cli.ts'));
+    await fs.copyFile(path.join(repository, 'tests/consumer-react-types.tsx'), path.join(consumer, 'react.tsx'));
+    const additional = await frameworkConsumers({
+        temporaryRoot, archive: path.join(consumer, packed.filename), packageName: packageJson.name,
+        npm, run, esbuild,
+    });
     for (const compiler of compilers) {
         install(['typescript@' + compiler.trim()]);
         const tsc = path.join(consumer, 'node_modules/typescript/bin/tsc');
@@ -148,7 +193,7 @@ export async function smoke() {
                     module, moduleResolution: module === 'NodeNext' ? 'NodeNext' : 'Bundler',
                     jsx: 'react-jsx', types: ['react'], verbatimModuleSyntax: true,
                 },
-                files: ['consumer.tsx'],
+                files: ['consumer.tsx', 'react.tsx'],
             }));
             run(process.execPath, [tsc, '--project', 'tsconfig.json']);
         }
@@ -160,9 +205,26 @@ export async function smoke() {
             files: ['cli.ts'],
         }));
         run(process.execPath, [tsc, '--project', 'tsconfig.cli.json']);
+        for (const fixture of additional) {
+            for (const module of ['NodeNext', 'ESNext']) {
+                await fs.writeFile(path.join(fixture.directory, 'tsconfig.json'), JSON.stringify({
+                    compilerOptions: {
+                        strict: true, noUncheckedIndexedAccess: true, exactOptionalPropertyTypes: true,
+                        noEmit: true, skipLibCheck: false, target: 'ES2020', lib: ['ES2020', 'DOM'],
+                        module, moduleResolution: module === 'NodeNext' ? 'NodeNext' : 'Bundler', types: [],
+                    },
+                    files: ['types.ts'],
+                }));
+                run(process.execPath, [tsc, '--project', 'tsconfig.json'], fixture.directory);
+                if (fixture.forbidFrameworkTypes) {
+                    const files = run(process.execPath, [tsc, '--project', 'tsconfig.json', '--listFilesOnly'], fixture.directory);
+                    assert.doesNotMatch(files.replaceAll('\\', '/'), /node_modules\/(?:@types\/react|vue|svelte)\//);
+                }
+            }
+        }
         console.log('Isolated declarations passed with TypeScript ' + compiler.trim());
     }
-    console.log('Packed Node, browser, CLI and TypeScript consumers passed with React ' + reactVersion);
+    console.log('Packed core, React ' + reactVersion + ', Vue 3.5.48, Svelte 5.63.0, CLI and TypeScript consumers passed');
 } finally {
-    await fs.rm(consumer, { recursive: true, force: true });
+    await fs.rm(temporaryRoot, { recursive: true, force: true });
 }
