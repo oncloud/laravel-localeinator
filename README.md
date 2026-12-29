@@ -237,7 +237,7 @@ t('nonexistent_key'); // Output: "nonexistent_key"
 
 ## **Loading State**
 
-The initial render (including SSR) uses the default locale and shows a loading state. The saved browser preference is read after mounting; blocked or unavailable storage does not prevent localization. Rapid changes apply only the most recently requested locale. You can display a loading indicator while translations are being fetched:
+The initial render (including SSR) uses the default locale and shows a loading state. The saved browser preference is read after mounting; blocked or unavailable storage does not prevent localization. Rapid changes apply only the most recently requested locale. Successful primary translations are displayed without waiting for the fallback request; missing keys are updated when the fallback arrives. Requests time out after 10 seconds. You can display a loading indicator while translations are being fetched:
 
 ```jsx
 if (loading) {

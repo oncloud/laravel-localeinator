@@ -4,6 +4,7 @@ import { createLocaleLoader } from '../helper/localeLoader.js';
 import { translate } from '../helper/translate.js';
 
 const LocalizationContext = createContext(undefined);
+const REQUEST_TIMEOUT_MS = 10000;
 
 const readPreferredLocale = () => {
     try {
@@ -35,31 +36,39 @@ export const LocalizationProvider = ({ children, defaultLocale = 'en', fallbackL
     const loader = useRef(null);
     if (!loader.current) {
         loader.current = createLocaleLoader(async (name, signal) =>
-            (await axios.get('/lang/' + encodeURIComponent(name), { signal })).data
+            (await axios.get('/lang/' + encodeURIComponent(name), { signal, timeout: REQUEST_TIMEOUT_MS })).data
         );
     }
 
     const loadLocale = useCallback(async (newLocale) => {
         requestedLocale.current = newLocale;
         setLoading(true);
-        const result = await loader.current.load(newLocale, fallbackLocale);
-        if (result === null) return; // A newer request or unmount won.
-
-        for (const failure of result.errors) {
-            console.error('Failed to load translations for locale: ' + failure.locale, failure.error);
-        }
-        if (result.translations) {
-            setTranslations(result.translations);
-            setFallbackTranslations(result.fallbackTranslations);
-            setLocale(result.locale);
-            currentLocale.current = result.locale;
-            requestedLocale.current = result.locale;
-            storePreferredLocale(result.locale);
-        } else {
-            // Keep the last successfully loaded dictionary and allow retrying.
-            requestedLocale.current = null;
-        }
-        setLoading(false);
+        const reportErrors = errors => {
+            for (const failure of errors) {
+                console.error('Failed to load translations for locale: ' + failure.locale, failure.error);
+            }
+        };
+        await loader.current.load(newLocale, fallbackLocale, {
+            onReady: result => {
+                reportErrors(result.errors);
+                if (result.translations) {
+                    setTranslations(result.translations);
+                    setFallbackTranslations(result.fallbackTranslations);
+                    setLocale(result.locale);
+                    currentLocale.current = result.locale;
+                    requestedLocale.current = result.locale;
+                    storePreferredLocale(result.locale);
+                } else {
+                    // Keep the last successfully loaded dictionary and allow retrying.
+                    requestedLocale.current = null;
+                }
+                setLoading(false);
+            },
+            onFallback: result => {
+                reportErrors(result.errors);
+                setFallbackTranslations(result.fallbackTranslations);
+            },
+        });
     }, [fallbackLocale]);
 
     const switchLocale = useCallback(async (newLocale) => {
@@ -83,7 +92,7 @@ export const LocalizationProvider = ({ children, defaultLocale = 'en', fallbackL
         const controller = new AbortController();
         const fetchAvailableLocales = async () => {
             try {
-                const response = await axios.get('/lang/available-locales', { signal: controller.signal });
+                const response = await axios.get('/lang/available-locales', { signal: controller.signal, timeout: REQUEST_TIMEOUT_MS });
                 if (!controller.signal.aborted) {
                     setAvailableLocales(Array.isArray(response.data) ? response.data : []);
                 }

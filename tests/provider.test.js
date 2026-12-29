@@ -39,11 +39,13 @@ test('server markup hydrates safely, persisted locale loads after mount and the 
         assert.equal(latest.locale, 'en');
         await act(async () => {
             resolve('/lang/da', { hi: 'Hej' });
-            resolve('/lang/en', { hi: 'Hello', fallback: 'Fallback' });
             resolve('/lang/available-locales', ['da', 'en', 'fr']);
         });
         assert.equal(latest.locale, 'da');
         assert.equal(latest.t('hi'), 'Hej');
+        assert.equal(latest.loading, false);
+        assert.equal(latest.t('fallback'), 'fallback');
+        await act(async () => { resolve('/lang/en', { hi: 'Hello', fallback: 'Fallback' }); });
         assert.equal(latest.t('fallback'), 'Fallback');
         assert.deepEqual(latest.availableLocales, ['da', 'en', 'fr']);
         assert.equal(latest.loading, false);
