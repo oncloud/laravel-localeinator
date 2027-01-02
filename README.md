@@ -1,7 +1,7 @@
 
 # **laravel-localeinator**
 
-A React package that enables localization using **Laravel lang files**. This package allows you to dynamically load translations, switch locales, persist the user’s preferred locale, and gracefully fall back to keys when translations are missing.
+Localization using **Laravel lang files** for JavaScript, React, Vue 3 and Svelte 5. The server-authoritative APIs consume Laravel localization props. The compatible legacy React API also supports client-side locale switching, saved preferences and HTTP loading.
 
 ---
 
@@ -19,13 +19,56 @@ A React package that enables localization using **Laravel lang files**. This pac
 
 ## **Installation**
 
-To install the package, run:
+Install the package plus the framework your app already uses. For the legacy React API:
 
 ```bash
-npm install @mcmuffindk/laravel-localeinator
+npm install @mcmuffindk/laravel-localeinator react@^19 react-dom@^19
 ```
 
+React APIs require React/ReactDOM 19. Framework peers are optional at package level: a core, Vue-only or Svelte-only app does not install React. Use your app's existing framework instance.
+
 By default, this package fetches translations from a Laravel route that serves them as JSON responses. You need to set up your Laravel backend to expose the translations as JSON.
+
+---
+
+## Frameworks and Laravel authority
+
+For new Laravel/Inertia applications, use the framework-independent core or a thin adapter. Laravel chooses locale and fallback from the user/session, and only approved `lang/` groups or JSON keys are shared. The browser does not maintain a second catalogue or choose an authoritative locale.
+
+| Entry | Purpose | Framework required |
+| --- | --- | --- |
+| `@mcmuffindk/laravel-localeinator/core.js` | Store, version cache, subscriptions and Laravel translation | None |
+| `@mcmuffindk/laravel-localeinator/react.js` | `LaravelLocalizationProvider`, `useTranslation` | React 19 |
+| `@mcmuffindk/laravel-localeinator/vue.js` | Reactive `useTranslation` composable | Vue 3 |
+| `@mcmuffindk/laravel-localeinator/svelte.js` | Reactive readable `useTranslation` | Svelte 5 |
+| `@mcmuffindk/laravel-localeinator` | Existing HTTP-based React provider/hook | React 19 |
+
+Every entry shares the same pure lookup/selection/interpolation pipeline. There is no mandatory Inertia or additional i18n dependency. The legacy root API keeps browser preferences, Axios configuration and historical `t` behavior; the new server-authoritative APIs use Laravel locale-specific plural rules.
+
+See [the integration guide](docs/laravel-integration.md) and [copyable Laravel examples](examples/laravel/README.md) for all frameworks, Alpine/vanilla, selective versioned payloads, middleware/controllers and opt-in key generation. Blade and Livewire continue to use Laravel's PHP `__` / `trans_choice` directly.
+
+## TypeScript
+
+All entries include declarations and ready-to-run ESM JavaScript. The following example uses the legacy React API. Consumers do not need a TypeScript compiler at runtime. Dynamic translation keys remain strings; types cannot verify dictionaries fetched from Laravel.
+
+```tsx
+import { useLocalization, type Translate } from '@mcmuffindk/laravel-localeinator';
+
+function Greeting() {
+    const localization = useLocalization();
+    // The existing hook returns undefined outside a provider.
+    if (!localization) return null;
+    return <p>{localization.t('messages.welcome', { name: 'Ada' })}</p>;
+}
+
+// An app-owned key subset restricts calls, without validating remote JSON.
+type AppKey = 'messages.welcome' | 'cart.items';
+type AppTranslate = Translate<AppKey>;
+```
+
+`LocalizationProviderProps`, `LocalizationValue`, `Translate`, `Replacements` and `TranslationDictionary` are exported types. Optional locale props accept explicit `undefined`. `switchLocale` returns `Promise<void>`.
+
+`availableLocales` is `unknown[]`: the endpoint is checked as an array, while its elements remain untrusted. Narrow an element with `typeof locale === 'string'` before using it as a locale. Named replacement objects can contain arbitrary values, which are stringified as before. A numeric second argument to `t` is the count and takes precedence over a third count argument.
 
 ---
 
@@ -51,14 +94,14 @@ Add the following routes to `routes/web.php` to serve translations:
 #### **Option 1: Serve translations from JSON files**
 ```php
 Route::get('/lang/{locale}', function ($locale) {
-    $path = resource_path("lang/$locale.json");
+    $path = base_path("lang/$locale.json");
     
     if (!File::exists($path)) {
         abort(404);
     }
     
     return response()->file($path);
-}
+})->where('locale', '[A-Za-z0-9_-]+');
 ```
 
 #### **Option 2: Serve translations directly from php files**
@@ -70,7 +113,9 @@ Route::get('/lang/{locale}', function ($locale) {
         abort(404, "Locale not found");
     }
 
-    $translations = collect(File::allFiles($langPath))->reduce(function ($carry, $file) {
+    $translations = collect(File::allFiles($langPath))
+        ->filter(fn($file) => $file->getExtension() === 'php')
+        ->reduce(function ($carry, $file) {
         $relativePath = trim($file->getRelativePath(), '/');
         $filename = pathinfo($file->getFilename(), PATHINFO_FILENAME);
 
@@ -92,20 +137,19 @@ Route::get('/lang/{locale}', function ($locale) {
     }, []);
 
     return response()->json($translations);
-});
+})->where('locale', '[A-Za-z0-9_-]+');
 ```
 
-[//]: # (**Export Laravel Translations as JSON**:)
+### Export PHP translations as JSON
 
-[//]: # ()
-[//]: # (Run the following artisan command to generate JSON translations:)
+Run the following command from the Laravel application root (or pass the path to your lang directory):
 
-[//]: # ()
-[//]: # (```bash)
+```bash
+npx laravel-localeinator
+npx laravel-localeinator resources/lang
+```
 
-[//]: # (php artisan lang:publish)
-
-[//]: # (```)
+The exporter reads static PHP arrays, including nested groups and symlinked translation files or directories, and regenerates PHP-backed group keys in each locale JSON file. Existing unrelated JSON-only keys are preserved. A PHP group with the same top-level key takes precedence. Remove obsolete generated groups manually if the source PHP file is deleted. Dynamic PHP expressions are not executed; malformed inputs and cyclic directory links are rejected before any locale files are written. Numeric spelling is validated before conversion, and negative array append indexes follow PHP 8.3+ semantics.
 
 ---
 
@@ -117,15 +161,14 @@ Wrap your root component with the `LocalizationProvider` and set the `defaultLoc
 
 ```jsx
 import React from 'react';
-import ReactDOM from 'react-dom';
+import { createRoot } from 'react-dom/client';
 import { LocalizationProvider } from '@mcmuffindk/laravel-localeinator';
 import App from './App';
 
-ReactDOM.render(
+createRoot(document.getElementById('root')).render(
     <LocalizationProvider defaultLocale="en" fallbackLocale="en">
         <App />
-    </LocalizationProvider>,
-    document.getElementById('root')
+    </LocalizationProvider>
 );
 ```
 
@@ -146,7 +189,7 @@ const MyComponent = () => {
 
     return (
         <div>
-            <h1>{t('welcome_message', null, { name: 'John' })}</h1>
+            <h1>{t('welcome_message', { name: 'John' })}</h1>
             <p>Current Locale: {locale}</p>
 
             <h3>Switch Locale:</h3>
@@ -165,57 +208,6 @@ const MyComponent = () => {
 
 export default MyComponent;
 ```
-
-[//]: # (---)
-
-[//]: # ()
-[//]: # (### **3. Translation JSON File Example**)
-
-[//]: # ()
-[//]: # (Example `resources/lang/en.json`:)
-
-[//]: # ()
-[//]: # (```json)
-
-[//]: # ({)
-
-[//]: # (    "welcome_message": "Welcome, :name!",)
-
-[//]: # (    "item_count": {)
-
-[//]: # (        "one": "There is one item.",)
-
-[//]: # (        "other": "There are :count items.")
-
-[//]: # (    },)
-
-[//]: # (    "missing_key": "This is a fallback key")
-
-[//]: # (})
-
-[//]: # (```)
-
-[//]: # ()
-[//]: # (Example `resources/lang/fr.json`:)
-
-[//]: # ()
-[//]: # (```json)
-
-[//]: # ({)
-
-[//]: # (    "welcome_message": "Bienvenue, :name!",)
-
-[//]: # (    "item_count": {)
-
-[//]: # (        "one": "Il y a un article.",)
-
-[//]: # (        "other": "Il y a :count articles.")
-
-[//]: # (    })
-
-[//]: # (})
-
-[//]: # (```)
 
 ---
 
@@ -276,7 +268,7 @@ t('people_count', 5);  // Output: "There are 5 people."
 
 **Fallback for Missing Keys**:
 
-If a key is not found in the current locale, the key itself is returned:
+If a key is not found in the current locale, the fallback locale is checked first. If neither locale contains a string translation for the key, the key itself is returned. An explicitly empty string remains empty. Both nested PHP keys (such as `messages.welcome`) and literal JSON keys containing dots are supported:
 
 ```jsx
 t('nonexistent_key'); // Output: "nonexistent_key"
@@ -286,7 +278,7 @@ t('nonexistent_key'); // Output: "nonexistent_key"
 
 ## **Loading State**
 
-You can display a loading indicator while translations are being fetched:
+The initial render (including SSR) uses the default locale and shows a loading state. The saved browser preference is read after mounting; blocked or unavailable storage does not prevent localization. Rapid changes apply only the most recently requested locale. Successful primary translations are displayed without waiting for the fallback request; missing keys are updated when the fallback arrives. Requests time out after 10 seconds. You can display a loading indicator while translations are being fetched:
 
 ```jsx
 if (loading) {
@@ -319,3 +311,19 @@ This package is licensed under the [GNU GPLv3 License](LICENSE).
 ## **Contributing**
 
 Contributions are welcome! If you find a bug or have a suggestion for improvement, please submit an issue or pull request.
+
+## Development
+
+Use the committed Yarn 1 lockfile. Build before running tests when installation scripts are disabled:
+
+```bash
+yarn install --frozen-lockfile --ignore-scripts
+yarn typecheck
+yarn build
+yarn test
+yarn test:consumers
+```
+
+`prepare` builds local/Git installations and normal npm tarballs. Published tarballs contain JavaScript and declarations and work with installation scripts disabled. The consumer check installs a real tarball outside this repository, tests SSR, browser bundling, the installed CLI and strict declaration consumers. Its temporary esbuild installation is only a compatibility test tool; the library build uses TypeScript directly.
+
+The runtime and CLI are tested on Node 22, 24 and 26; declarations are checked with TypeScript 5.9.3 and 7.1.2 in both NodeNext and bundler resolution modes. Existing deep import paths are retained. The npm package remains ESM.

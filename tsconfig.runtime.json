@@ -1,0 +1,29 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "types": [
+      "react"
+    ]
+  },
+  "include": [
+    "index.ts",
+    "src/types.ts",
+    "src/context/*.ts",
+    "src/helper/translate.ts",
+    "src/helper/localeLoader.ts",
+    "core.ts",
+    "react.ts",
+    "vue.ts",
+    "svelte.ts",
+    "src/core/**/*.ts",
+    "src/laravel/**/*.ts"
+  ],
+  "exclude": [
+    "dist",
+    "node_modules"
+  ]
+}

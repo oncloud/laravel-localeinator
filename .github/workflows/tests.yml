@@ -1,0 +1,48 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['22', '24', '26']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm install --global yarn@1.22.22
+      - run: yarn install --frozen-lockfile --ignore-scripts --non-interactive
+      - run: yarn typecheck
+      - run: yarn build
+      - run: yarn test
+      - run: npm pack --dry-run --ignore-scripts
+      - run: yarn test:consumers
+        if: matrix.node == '24'
+
+  laravel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install reference components outside the npm package
+        run: |
+          php --version
+          mkdir -p "$RUNNER_TEMP/localeinator-laravel"
+          composer require --working-dir="$RUNNER_TEMP/localeinator-laravel" --no-interaction --no-plugins --no-scripts --prefer-dist illuminate/translation:13.49.0 illuminate/cache:13.49.0 illuminate/config:13.49.0 illuminate/http:13.49.0
+      - name: Verify PHP reference parity and server integration
+        run: |
+          php scripts/verify-laravel-parity.php "$RUNNER_TEMP/localeinator-laravel/vendor/autoload.php"
+          php tests/php/localization-service.php "$RUNNER_TEMP/localeinator-laravel/vendor/autoload.php"

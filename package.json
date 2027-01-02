@@ -1,13 +1,16 @@
 {
   "name": "@mcmuffindk/laravel-localeinator",
   "version": "1.0.7",
-  "description": "Localization package for Laravel applications using react",
+  "description": "Laravel localization for JavaScript, React, Vue and Svelte",
   "keywords": [
     "react",
     "laravel",
     "locale",
     "localization",
-    "translation"
+    "translation",
+    "vue",
+    "svelte",
+    "inertia"
   ],
   "homepage": "https://github.com/oncloud/laravel-localeinator#readme",
   "bugs": {
@@ -28,13 +31,66 @@
     "test": "tests"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.runtime.json --noEmit && tsc -p tsconfig.cli.json --noEmit",
+    "prepare": "npm run build",
+    "test": "node --test tests/*.test.js",
+    "test:consumers": "node scripts/test-consumers.mjs"
   },
   "dependencies": {
     "axios": "^1.7.9",
     "php-parser": "^3.2.1",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "@types/react": "^19.0.0"
   },
-  "devDependencies": {}
+  "devDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "jsdom": "^31.3.0",
+    "typescript": "7.1.2",
+    "@types/node": "^22.0.0",
+    "vue": "3.5.48",
+    "svelte": "5.63.0"
+  },
+  "files": [
+    "dist",
+    "index.js",
+    "index.d.ts",
+    "src/context/*.js",
+    "src/context/*.jsx",
+    "src/context/*.d.ts",
+    "src/helper/*.js",
+    "src/helper/*.d.ts",
+    "bin/*.js",
+    "core.js",
+    "core.d.ts",
+    "react.js",
+    "react.d.ts",
+    "vue.js",
+    "vue.d.ts",
+    "svelte.js",
+    "svelte.d.ts",
+    "examples/laravel",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "vue": "^3.3.0",
+    "svelte": "^5.0.0"
+  },
+  "types": "./dist/index.d.ts",
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    }
+  }
 }
