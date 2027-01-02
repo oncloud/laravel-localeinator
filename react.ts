@@ -1,10 +1,54 @@
-import React, { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { createLocalizationStore } from './core.js';
 import { previewLocalization } from './src/core/store.js';
 import type { LocalizationPayload, LocalizationSnapshot, LocalizationStore, LocalizationStoreOptions } from './core.js';
 
-const Context = createContext<LocalizationSnapshot | undefined>(undefined);
+interface LocalizationSource extends Pick<LocalizationStore, 'subscribe' | 'getSnapshot' | 'getServerSnapshot'> {
+    synchronize(): () => void;
+}
+const Context = createContext<LocalizationSource | undefined>(undefined);
+
+function createSource(store: LocalizationStore, payload: LocalizationPayload | undefined, serverSnapshot: LocalizationSnapshot): LocalizationSource {
+    const listeners = new Set<() => void>();
+    let acknowledged = payload === undefined;
+    let observed = store.getSnapshot();
+    let projected = payload ? previewLocalization(store, payload, observed) : observed;
+    return {
+        subscribe: listener => {
+            listeners.add(listener);
+            const unsubscribe = store.subscribe(listener);
+            return () => { listeners.delete(listener); unsubscribe(); };
+        },
+        getSnapshot: () => {
+            const latest = store.getSnapshot();
+            if (acknowledged || !payload) return latest;
+            // Cache only this render-local projection, never the underlying store.
+            if (latest !== observed) {
+                observed = latest;
+                projected = previewLocalization(store, payload, latest);
+            }
+            return projected;
+        },
+        getServerSnapshot: () => serverSnapshot,
+        synchronize: () => {
+            if (!payload) return () => {};
+            let current = true;
+            const acknowledge = (): void => {
+                if (!current || acknowledged) return;
+                acknowledged = true;
+                // A no-op store update may emit nothing even though the view now
+                // delegates to its live snapshot instead of the projection.
+                for (const listener of [...listeners]) listener();
+            };
+            const completion = store.update(payload);
+            const updated = store.getSnapshot();
+            if (previewLocalization(store, payload, updated) === updated) acknowledge();
+            else void completion.then(acknowledge);
+            return () => { current = false; };
+        },
+    };
+}
 
 export type LaravelLocalizationProviderProps = {
     children?: ReactNode;
@@ -23,28 +67,15 @@ export function LaravelLocalizationProvider(props: LaravelLocalizationProviderPr
         return createLocalizationStore(props.localization, props.options);
     }, [supplied]);
 
-    const observed = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
-    const [committed, setCommitted] = useState<{ store: LocalizationStore; payload: LocalizationPayload | undefined }>();
     const payload = props.localization;
-    const pending = committed?.store !== store || committed.payload !== payload;
-    const snapshot = useMemo(() => payload && pending ? previewLocalization(store, payload, observed) : observed,
-        [store, payload, pending, observed]);
+    // Capture the initial server selection for this store's entire lifetime,
+    // including descendants that hydrate after later client-side updates.
+    const serverSnapshot = useMemo(() => payload ? previewLocalization(store, payload, store.getServerSnapshot()) : store.getServerSnapshot(),
+        [store]);
+    const source = useMemo(() => createSource(store, payload, serverSnapshot), [store, payload, serverSnapshot]);
 
-    useEffect(() => {
-        // Children already rendered the new payload. Only committed revisions may
-        // populate the cache, abort old requests or start a new dictionary request.
-        let current = true;
-        const acknowledge = (): void => { if (current) setCommitted({ store, payload }); };
-        if (payload) {
-            const completion = store.update(payload);
-            const updated = store.getSnapshot();
-            // Native stores publish their target state synchronously. An opaque
-            // custom store may publish later: keep projecting until it finishes.
-            if (previewLocalization(store, payload, updated) === updated) acknowledge();
-            else void completion.then(acknowledge);
-        } else acknowledge();
-        return () => { current = false; };
-    }, [store, payload]);
+    // Only committed revisions populate the cache, abort or start requests.
+    useEffect(source.synchronize, [source]);
 
     useEffect(() => {
         return () => {
@@ -53,13 +84,13 @@ export function LaravelLocalizationProvider(props: LaravelLocalizationProviderPr
         };
     }, [store, supplied]);
 
-    return React.createElement(Context.Provider, { value: snapshot }, props.children);
+    return React.createElement(Context.Provider, { value: source }, props.children);
 }
 
 export function useTranslation(): LocalizationSnapshot {
-    const snapshot = useContext(Context);
-    if (!snapshot) throw new Error('useTranslation requires a LaravelLocalizationProvider');
-    return snapshot;
+    const source = useContext(Context);
+    if (!source) throw new Error('useTranslation requires a LaravelLocalizationProvider');
+    return useSyncExternalStore(source.subscribe, source.getSnapshot, source.getServerSnapshot);
 }
 
 export type { LocalizationPayload, LocalizationSnapshot, LocalizationStore, LocalizationStoreOptions } from './core.js';

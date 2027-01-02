@@ -119,6 +119,7 @@ import { LocalizationProvider, useLocalization } from ${JSON.stringify(packageJs
 import { LocalizationProvider as LegacyJS } from ${JSON.stringify(packageJson.name + '/src/context/LocalizationContext.js')};
 import { LocalizationProvider as LegacyJSX } from ${JSON.stringify(packageJson.name + '/src/context/LocalizationContext.jsx')};
 import { LaravelLocalizationProvider, useTranslation } from ${JSON.stringify(packageJson.name + '/react.js')};
+import { createLocalizationStore } from ${JSON.stringify(packageJson.name + '/core.js')};
 const originalAxiosGet = axios.get;
 export async function smoke() {
     if (LocalizationProvider !== LegacyJS || LocalizationProvider !== LegacyJSX) throw new Error('Duplicate provider context');
@@ -181,6 +182,62 @@ export async function smoke() {
         expectRevision(2, 'da', 'Goddag');
         if (target.textContent !== 'da:Goddag') throw new Error('React authoritative same-locale version update failed');
     } finally { if (hydrated) await act(async () => hydrated.unmount()); }
+
+    target.innerHTML = '<!--$--><p>en:Hello</p><!--/$-->';
+    const serverParagraph = target.querySelector('p');
+    const store = createLocalizationStore({ locale: 'en', version: 'en-v1', translations: { hello: 'Hello' } });
+    const hydrationCommits = [];
+    const hydrationErrors = [];
+    const hydrationWarnings = [];
+    let ready = false;
+    let attempts = 0;
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const HydrationProbe = () => {
+        const localization = useTranslation();
+        const text = localization.locale + ':' + localization.__('hello');
+        React.useLayoutEffect(() => { hydrationCommits.push(text); });
+        return React.createElement('p', null, text);
+    };
+    const Deferred = () => {
+        if (!ready) { attempts++; throw gate; }
+        return React.createElement(HydrationProbe);
+    };
+    const UpdateSibling = () => {
+        React.useEffect(() => {
+            void store.update({ locale: 'da', version: 'da-v1', translations: { hello: 'Hej' } });
+        }, []);
+        return null;
+    };
+    const deferredApp = React.createElement(LaravelLocalizationProvider, { store },
+        React.createElement(UpdateSibling),
+        React.createElement(React.Suspense, { fallback: 'pending' }, React.createElement(Deferred)));
+    const originalConsoleError = console.error;
+    console.error = (...args) => { hydrationWarnings.push(args); };
+    let deferredRoot;
+    try {
+        await act(async () => {
+            deferredRoot = hydrateRoot(target, deferredApp, { onRecoverableError: error => hydrationErrors.push(error) });
+        });
+        if (!attempts || store.getSnapshot().locale !== 'da' || store.getServerSnapshot().locale !== 'en') {
+            throw new Error('React delayed hydration did not preserve distinct server and live snapshots');
+        }
+        if (hydrationCommits.length || target.textContent !== 'en:Hello') {
+            throw new Error('React delayed boundary did not retain its uncommitted server markup');
+        }
+        await act(async () => { ready = true; release(); });
+        if (hydrationErrors.length || hydrationWarnings.length) throw new Error('React delayed hydration emitted errors or warnings');
+        if (hydrationCommits[0] !== 'en:Hello' || hydrationCommits.at(-1) !== 'da:Hej') {
+            throw new Error('React delayed hydration did not commit server then live translations: ' + JSON.stringify(hydrationCommits));
+        }
+        if (target.querySelector('p') !== serverParagraph || target.textContent !== 'da:Hej') {
+            throw new Error('React delayed hydration replaced the server node or missed the live translation');
+        }
+    } finally {
+        if (deferredRoot) await act(async () => deferredRoot.unmount());
+        console.error = originalConsoleError;
+        store.dispose();
+    }
     axios.get = originalAxiosGet;
 }
 ` },
