@@ -33,8 +33,17 @@ export function LaravelLocalizationProvider(props: LaravelLocalizationProviderPr
     useEffect(() => {
         // Children already rendered the new payload. Only committed revisions may
         // populate the cache, abort old requests or start a new dictionary request.
-        if (payload) void store.update(payload);
-        setCommitted({ store, payload });
+        let current = true;
+        const acknowledge = (): void => { if (current) setCommitted({ store, payload }); };
+        if (payload) {
+            const completion = store.update(payload);
+            const updated = store.getSnapshot();
+            // Native stores publish their target state synchronously. An opaque
+            // custom store may publish later: keep projecting until it finishes.
+            if (previewLocalization(store, payload, updated) === updated) acknowledge();
+            else void completion.then(acknowledge);
+        } else acknowledge();
+        return () => { current = false; };
     }, [store, payload]);
 
     useEffect(() => {

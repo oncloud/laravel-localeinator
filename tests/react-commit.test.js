@@ -125,6 +125,36 @@ test('an opaque injected store retains ready primary text while synchronizing a 
     });
 });
 
+test('asynchronous injected stores cannot restore old page text or acknowledge a superseded payload', async () => {
+    await browser(async root => {
+        const native = createLocalizationStore(english);
+        const pending = [];
+        const store = { ...native, update: payload => new Promise(resolve => {
+            pending.push(() => native.update(payload).then(resolve));
+        }) };
+        const commits = [];
+        const Probe = ({ revision }) => {
+            const value = useTranslation();
+            useLayoutEffect(() => { commits.push({ revision, locale: value.locale, text: value.__('hello') }); });
+            return React.createElement('p', null, value.__('hello'));
+        };
+        const app = (localization, revision) => React.createElement(LaravelLocalizationProvider,
+            { store, localization }, React.createElement(Probe, { revision }));
+        await act(async () => root.render(app(english, 1)));
+        await act(async () => pending.shift()());
+        await act(async () => root.render(app(danish, 2)));
+        assert.ok(commits.filter(commit => commit.revision === 2).every(commit => commit.locale === 'da' && commit.text === 'Hej'));
+        const french = { locale: 'fr', version: 'fr-v1', translations: { hello: 'Bonjour' } };
+        await act(async () => root.render(app(french, 3)));
+        await act(async () => pending.shift()()); // The older Danish update completes late.
+        assert.equal(document.querySelector('p').textContent, 'Bonjour');
+        await act(async () => pending.shift()());
+        assert.ok(commits.filter(commit => commit.revision === 3).every(commit => commit.locale === 'fr' && commit.text === 'Bonjour'));
+        await act(async () => native.update(english));
+        assert.equal(document.querySelector('p').textContent, 'Hello');
+    });
+});
+
 test('cold React metadata commits the target locale and fallback, deduplicates loads, and ignores stale completions', async () => {
     await browser(async root => {
         const calls = [];
