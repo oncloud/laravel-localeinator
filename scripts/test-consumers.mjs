@@ -136,14 +136,31 @@ export async function smoke() {
     const target = document.getElementById('root');
     target.innerHTML = '<p>en:Hello</p>';
     let update;
-    const LaravelProbe = () => {
-        value = useTranslation();
-        return React.createElement('p', null, value.locale + ':' + value.__('hello'));
+    let updateChildState;
+    const commits = [];
+    const LaravelProbe = ({ revision }) => {
+        const localization = useTranslation();
+        value = localization;
+        const [childState, setChildState] = React.useState(0);
+        updateChildState = setChildState;
+        React.useLayoutEffect(() => {
+            commits.push({ revision, locale: localization.locale, text: localization.__('hello'), childState });
+        });
+        return React.createElement('p', null, localization.locale + ':' + localization.__('hello'));
     };
     const App = () => {
-        const [localization, setLocalization] = React.useState({ locale: 'en', version: 'v1', translations: { hello: 'Hello' } });
-        update = setLocalization;
-        return React.createElement(LaravelLocalizationProvider, { localization }, React.createElement(LaravelProbe));
+        const [page, setPage] = React.useState({
+            revision: 0, localization: { locale: 'en', version: 'v1', translations: { hello: 'Hello' } },
+        });
+        update = setPage;
+        return React.createElement(LaravelLocalizationProvider, { localization: page.localization },
+            React.createElement(LaravelProbe, { revision: page.revision }));
+    };
+    const expectRevision = (revision, locale, text) => {
+        const observed = commits.filter(commit => commit.revision === revision);
+        if (!observed.length || observed.some(commit => commit.locale !== locale || commit.text !== text || commit.childState !== 7)) {
+            throw new Error('React authoritative first child commit/state failed: ' + JSON.stringify(observed));
+        }
     };
     const errors = [];
     let hydrated;
@@ -152,8 +169,17 @@ export async function smoke() {
             onRecoverableError: error => errors.push(error),
         }); });
         if (errors.length || target.textContent !== 'en:Hello') throw new Error('React authoritative hydration failed');
-        await act(async () => update({ locale: 'da', version: 'v2', translations: { hello: 'Hej' } }));
+        await act(async () => updateChildState(7));
+        await act(async () => update({
+            revision: 1, localization: { locale: 'da', version: 'v2', translations: { hello: 'Hej' } },
+        }));
+        expectRevision(1, 'da', 'Hej');
         if (target.textContent !== 'da:Hej') throw new Error('React authoritative prop update failed');
+        await act(async () => update({
+            revision: 2, localization: { locale: 'da', version: 'v3', translations: { hello: 'Goddag' } },
+        }));
+        expectRevision(2, 'da', 'Goddag');
+        if (target.textContent !== 'da:Goddag') throw new Error('React authoritative same-locale version update failed');
     } finally { if (hydrated) await act(async () => hydrated.unmount()); }
     axios.get = originalAxiosGet;
 }

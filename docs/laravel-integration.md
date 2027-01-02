@@ -76,6 +76,10 @@ function Greeting() {
 
 For cache headers or shared ownership, create the store in app setup and pass both `store={store}` and `localization={page.props.localization}`. The provider follows the payload but never disposes/cancels an injected application-owned store. Configure options at creation. Owned stores use StrictMode-safe cancellation. The first client snapshot must be created from the same complete payload used for SSR.
 
+On a new page revision, `useTranslation()` exposes the new payload in the first child commit, including layout effects, without remounting children or losing their state. The provider derives an immutable render snapshot using supplied dictionaries or matching cached versions; this does not change the cache, abort a request or perform I/O. Only committed revisions synchronize the store and start missing dictionary loads. React manages the store subscription through [`useSyncExternalStore`](https://react.dev/reference/react/useSyncExternalStore); abandoned concurrent renders have no store side effects.
+
+A cold metadata-only revision immediately exposes the target locale and loading state, with any available server-designated fallback (otherwise untranslated keys), until its dictionary arrives. An injected store remains usable for imperative updates after synchronization. Direct store reads outside this provider observe the synchronization after commit; the render snapshot is scoped to the provider. Structural custom stores also remain supported, but their hidden dictionaries cannot be inspected or merged: supply complete dictionaries for the first commit, or retain an already matching snapshot until their update publishes partial changes. Use `createLocalizationStore` for immediate reuse of warm metadata-only dictionaries and atomic partial-payload projection.
+
 The old root `LocalizationProvider` / `useLocalization` remains available, including `/lang/*` fetching, storage preference, scalar `t` shorthand and Axios configuration. It deliberately keeps historical plural behavior. Use the new Laravel APIs for locale-specific positional plural rules; this avoids silently changing existing consumers.
 
 ## Vue 3

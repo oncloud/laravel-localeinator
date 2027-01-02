@@ -73,6 +73,32 @@ export function parseLocalizationPayload(value: unknown): LocalizationPayload {
 const sameMetadata = (a: LocalizationMetadata, b: LocalizationMetadata): boolean =>
     a.locale === b.locale && a.version === b.version && a.fallbackLocale === b.fallbackLocale && a.fallbackVersion === b.fallbackVersion;
 
+function snapshotFor(meta: LocalizationMetadata, current: TranslationDictionary, fallback: TranslationDictionary,
+    loading: boolean, error: unknown | null): LocalizationSnapshot {
+    return Object.freeze({
+        ...meta, loading, error,
+        __: (key: string, replacements?: LaravelReplacements): string => translateLaravel(current, fallback, key, replacements),
+        transChoice: (key: string, count: number, replacements?: LaravelReplacements): string =>
+            chooseLaravel(current, fallback, key, count, replacements, meta.locale, meta.fallbackLocale),
+    });
+}
+
+type Preview = (payload: LocalizationPayload, observed: LocalizationSnapshot) => LocalizationSnapshot;
+const previews = new WeakMap<LocalizationStore, Preview>();
+
+/** @internal Pure render projection; never updates a store, its LRU, or its requests. */
+export function previewLocalization(store: LocalizationStore, payload: LocalizationPayload, observed: LocalizationSnapshot): LocalizationSnapshot {
+    const preview = previews.get(store);
+    if (preview) return preview(payload, observed);
+    const meta = metadataFor(payload);
+    if (sameMetadata(meta, observed) && payload.translations === undefined) return observed;
+    // A structural custom store has no cache-reading API. Only supplied dictionaries
+    // are knowable until its committed update publishes the actual loading/error state.
+    const primary = payload.translations;
+    const fallback = meta.locale === meta.fallbackLocale ? primary : payload.fallbackTranslations;
+    return snapshotFor(meta, primary ?? EMPTY, fallback ?? EMPTY, primary === undefined, null);
+}
+
 /** Per-request/per-client state. Construction never performs I/O or reads browser storage. */
 export function createLocalizationStore(initial: LocalizationPayload, options: LocalizationStoreOptions = {}): LocalizationStore {
     const limit = options.maxCachedLocales ?? 4;
@@ -122,14 +148,11 @@ export function createLocalizationStore(initial: LocalizationPayload, options: L
     let renderedFallback = read(metadata.fallbackLocale, metadata.fallbackVersion) ?? EMPTY;
     const missingPrimary = (): boolean => read(metadata.locale, metadata.version) === undefined;
     const missingDictionary = (): boolean => missingPrimary() || read(metadata.fallbackLocale, metadata.fallbackVersion) === undefined;
+    const contents = new WeakMap<LocalizationSnapshot, { primary: TranslationDictionary; fallback: TranslationDictionary }>();
     const makeSnapshot = (loading: boolean, error: unknown | null): LocalizationSnapshot => {
-        const current = renderedPrimary, fallback = renderedFallback, meta = metadata;
-        return Object.freeze({
-            locale: meta.locale, fallbackLocale: meta.fallbackLocale, version: meta.version, fallbackVersion: meta.fallbackVersion, loading, error,
-            __: (key: string, replacements?: LaravelReplacements): string => translateLaravel(current, fallback, key, replacements),
-            transChoice: (key: string, count: number, replacements?: LaravelReplacements): string =>
-                chooseLaravel(current, fallback, key, count, replacements, meta.locale, meta.fallbackLocale),
-        });
+        const value = snapshotFor(metadata, renderedPrimary, renderedFallback, loading, error);
+        contents.set(value, { primary: renderedPrimary, fallback: renderedFallback });
+        return value;
     };
     const initialError = missingPrimary() && !options.load ? new Error('Missing primary dictionary; supply translations or a loader') : null;
     let snapshot = makeSnapshot(missingPrimary() && Boolean(options.load), initialError);
@@ -191,7 +214,7 @@ export function createLocalizationStore(initial: LocalizationPayload, options: L
         commit(missingPrimary(), null); // Publish only after ownership/promise are established.
         return record.promise;
     };
-    return {
+    const store: LocalizationStore = {
         getSnapshot: () => snapshot, getServerSnapshot: () => serverSnapshot,
         getRequestHeaders: () => {
             const headers: Record<string, string> = {};
@@ -215,4 +238,27 @@ export function createLocalizationStore(initial: LocalizationPayload, options: L
         __: (key, replacements) => snapshot.__(key, replacements),
         transChoice: (key, count, replacements) => snapshot.transChoice(key, count, replacements),
     };
+    previews.set(store, (payload, observed) => {
+        const next = metadataFor(payload);
+        const peek = (locale: string, version: string): TranslationDictionary | undefined => {
+            const entry = cache.get(locale);
+            return entry?.version === version ? entry.dictionary : undefined;
+        };
+        const cachedPrimary = peek(next.locale, next.version);
+        const cachedFallback = peek(next.fallbackLocale, next.fallbackVersion);
+        const primary = cachedPrimary ?? payload.translations;
+        const fallback = next.locale === next.fallbackLocale ? primary : cachedFallback ?? payload.fallbackTranslations;
+        // Keep live loading/errors and the immutable SSR snapshot when already aligned.
+        // Cached data may be newer than getServerSnapshot(), so compare its contents
+        // before deciding that a full supplied payload needs no projection.
+        if (sameMetadata(next, observed)) {
+            if (payload.translations === undefined && payload.fallbackTranslations === undefined) return observed;
+            const prior = contents.get(observed);
+            if (prior?.primary === (primary ?? EMPTY) && prior.fallback === (fallback ?? EMPTY)) return observed;
+        }
+        return snapshotFor(next, primary ?? EMPTY, fallback ?? EMPTY,
+            primary === undefined && Boolean(options.load),
+            primary === undefined && !options.load ? new Error('Missing primary dictionary; supply translations or a loader') : null);
+    });
+    return store;
 }
